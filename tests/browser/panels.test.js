@@ -232,6 +232,31 @@
     assert.deepEqual(errors, []);
   });
 
+  test('edits survive a reload', async () => {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:1300px;height:850px;border:0;position:absolute;left:0;top:0;';
+    document.getElementById('fixtures').appendChild(frame);
+    const loadFrame = (src) => new Promise((res) => { frame.onload = res; frame.src = src; });
+    await loadFrame('../index.html');
+    let w = frame.contentWindow;
+    await sleep(60);
+    await w.PGApp.ready;
+    await w.PGApp.restored;
+    w.PGApp.select('seri');
+    w.PGApp.stage.applyTheme({ hair: '#13579b' });
+    await w.PGApp.autosave.flush();
+    await loadFrame('../index.html?reload=' + Date.now());
+    w = frame.contentWindow;
+    await sleep(60);
+    await w.PGApp.ready;
+    await w.PGApp.restored;
+    w.PGApp.select('seri');
+    const fills = w.PGApp.stage.snapshot().fills;
+    const hairIds = w.PG.Registry.regions(w.PG.Registry.byId('seri')).filter((r) => r.part === 'hair').map((r) => r.id);
+    assert.ok(hairIds.every((id) => fills[id] === '#13579b'), 'hair color restored');
+    await w.PGApp.db.clear('autosave');
+  });
+
   test('every button in index.html does something', async () => {
     const frame = document.createElement('iframe');
     frame.style.cssText = 'width:1300px;height:850px;border:0;position:absolute;left:0;top:0;';

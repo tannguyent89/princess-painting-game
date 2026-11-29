@@ -206,6 +206,13 @@
       PG.Sound.play('tada');
       PG.Panels.toast('Fully colored! Amazing work ✦', 'success');
     } else if (pct < 100) app.celebrated.delete(info.characterId);
+    if (autosaveReady && info.characterId) {
+      const snap = stage.snapshot();
+      if (lastSaved.get(info.characterId) !== snap) {
+        lastSaved.set(info.characterId, snap);
+        autosave.schedule(info.characterId, snap);
+      }
+    }
     if (window.PGApp && window.PGApp.afterChange) window.PGApp.afterChange(info);
   }
 
@@ -246,6 +253,40 @@
 
   /** Saved pictures (IndexedDB). Replaced with the real store once the DB opens at boot. */
   let artStore = new PG.ArtStore({ available: false });
+  let db = { available: false };
+  let autosave = new PG.Autosave(db);
+  let autosaveReady = false;
+  const lastSaved = new Map(); // characterId → snapshot already queued, so view-only changes don't rewrite
+
+  const SIZE = PG.Stage.SIZE;
+
+  /** PaintRef → PNG Blob, rendered off-screen (the live canvas may show another character). */
+  function encodePaint(snap) {
+    const c = document.createElement('canvas');
+    c.width = SIZE.w;
+    c.height = SIZE.h;
+    const cx = c.getContext('2d');
+    const img = cx.createImageData(SIZE.w, SIZE.h);
+    PG.Paint.render(snap.paint, img.data, SIZE.w, SIZE.h);
+    cx.putImageData(img, 0, 0);
+    return new Promise((res) => c.toBlob((b) => {
+      c.width = c.height = 0; // free canvas memory right away (iPad Safari limit)
+      res(b);
+    }, 'image/png'));
+  }
+
+  /** PNG Blob → PaintRef */
+  async function decodePaint(blob) {
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    c.width = SIZE.w;
+    c.height = SIZE.h;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(bmp, 0, 0, SIZE.w, SIZE.h);
+    const data = cx.getImageData(0, 0, SIZE.w, SIZE.h).data;
+    c.width = c.height = 0;
+    return PG.Paint.full(SIZE.w, SIZE.h, data);
+  }
 
   /** Ignores repeat calls for the same key while one is still running (double taps). */
   const inFlight = new Set();
@@ -311,6 +352,49 @@
     }
   });
 
+  /** Exports every picture and autosave to one file (share sheet on iPad, download elsewhere). */
+  const backupArt = once('backup', async () => {
+    if (!db.available) return PG.Panels.toast(PG.ArtStore.MESSAGES.unavailable, 'error');
+    try {
+      await autosave.flush();
+      const blob = await PG.Backup.export(db);
+      const d = new Date();
+      const name = 'idol-hunters-backup-' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '.json';
+      const file = new File([blob], name, { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file] }).catch(() => {});
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(file);
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      }
+      PG.Panels.toast('Backup ready ✦', 'success');
+    } catch (e) {
+      PG.Panels.toast('Could not make a backup', 'error');
+    }
+  });
+
+  /** Lets a grown-up pick a backup file and merges it in. */
+  function restoreArt(onDone) {
+    if (!db.available) return PG.Panels.toast(PG.ArtStore.MESSAGES.unavailable, 'error');
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'application/json,.json';
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const res = await PG.Backup.import(db, file);
+      if (res.ok) PG.Panels.toast('Restored ' + res.added + ' picture' + (res.added === 1 ? '' : 's') + ' ✦', 'success');
+      else PG.Panels.toast("That file isn't an Idol Hunters backup", 'error');
+      if (onDone) onDone();
+    });
+    input.click();
+  }
+
   function showGallery() {
     const h = PG.Panels.h;
     const grid = h('div', { class: 'saved-grid' }, h('p', { class: 'empty' }, 'Loading…'));
@@ -348,7 +432,16 @@
           } }, '🗑')))));
     };
     render();
-    const m = PG.Panels.modal({ title: 'My Gallery ✦', body: grid, actions: [{ label: 'Close' }], onClose: freeUrls });
+    const m = PG.Panels.modal({
+      title: 'My Gallery ✦',
+      body: grid,
+      actions: [
+        { label: '💾 Back up my art', onClick: () => { backupArt(); return false; } },
+        { label: '📂 Restore', onClick: () => { restoreArt(render); return false; } },
+        { label: 'Close' },
+      ],
+      onClose: freeUrls,
+    });
     m.el.classList.add('modal-wide');
   }
 
@@ -489,18 +582,36 @@
 
   /** Opens storage; the app works without it (saving then shows a friendly message). */
   async function openStorage() {
-    const db = await PG.DB.openDefault();
+    db = await PG.DB.openDefault();
     artStore = new PG.ArtStore(db);
-    window.PGApp.artStore = artStore;
-    window.PGApp.db = db;
+    autosave = new PG.Autosave(db, { encodePaint });
+    Object.assign(window.PGApp, { artStore, db, autosave });
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     return db;
+  }
+
+  /** Brings back every character's last picture, then starts autosaving changes. */
+  async function restoreWork() {
+    const restored = await autosave.restoreAll(PG.Registry, decodePaint);
+    for (const [id, snap] of Object.entries(restored)) {
+      stage.seed(id, snap);
+      lastSaved.set(id, stage.sessions.get(id).history.current());
+    }
+    autosaveReady = true;
   }
 
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
     window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, artStore, openEntry, downloadEntry };
     window.PGApp.ready = openStorage();
+    window.PGApp.restored = window.PGApp.ready.then(restoreWork).catch(() => {
+      autosaveReady = true; // storage failed: painting still works, nothing to restore
+    });
+    const flushNow = () => autosave.flush();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    });
+    window.addEventListener('pagehide', flushNow);
     stage.setTool(app.tool);
     stage.setSize(app.size);
     stage.setColor(app.color);

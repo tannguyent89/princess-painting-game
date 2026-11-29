@@ -1,0 +1,92 @@
+'use strict';
+const test = require('node:test');
+const assert = require('./helpers/assert');
+const { loadPG } = require('./helpers/load');
+
+const CORE = ['js/core/registry.js', 'js/core/artkit.js', 'js/core/colors.js', 'js/core/history.js', 'js/core/state.js', 'js/core/db.js', 'js/core/autosave.js', 'assets/characters/luna.js'];
+
+/** Manual clock: timers fire only when advance() passes their due time. */
+function fakeTimers() {
+  let now = 0;
+  let seq = 0;
+  const timers = new Map();
+  return {
+    setTimer: (fn, ms) => (timers.set(++seq, { fn, at: now + ms }), seq),
+    clearTimer: (id) => timers.delete(id),
+    async advance(ms) {
+      now += ms;
+      for (const [id, t] of [...timers]) if (t.at <= now) {
+        timers.delete(id);
+        await t.fn();
+      }
+    },
+  };
+}
+
+async function setup(dbOpts) {
+  const PG = loadPG(CORE, { Blob });
+  const db = await PG.DB.open(PG.DB.memoryBackend(dbOpts));
+  const clock = fakeTimers();
+  const auto = new PG.Autosave(db, { delayMs: 1000, setTimer: clock.setTimer, clearTimer: clock.clearTimer, encodePaint: async () => null });
+  return { PG, db, clock, auto };
+}
+const snapWith = (PG, fills) => ({ ...PG.State.empty(), fills });
+
+test('schedule debounces to one write after 1000ms', async () => {
+  const { PG, db, clock, auto } = await setup();
+  auto.schedule('luna', snapWith(PG, { 'luna-hair-back': '#111111' }));
+  await clock.advance(300);
+  auto.schedule('luna', snapWith(PG, { 'luna-hair-back': '#222222' }));
+  await clock.advance(300);
+  auto.schedule('luna', snapWith(PG, { 'luna-hair-back': '#333333' }));
+  await clock.advance(500);
+  assert.equal((await db.all('autosave')).length, 0);
+  await clock.advance(600);
+  const all = await db.all('autosave');
+  assert.equal(all.length, 1);
+  assert.equal(all[0].id, 'luna');
+  assert.equal(all[0].fills['luna-hair-back'], '#333333');
+  assert.ok(all[0].savedAt);
+});
+
+test('visibility hidden flushes pending save immediately', async () => {
+  const { PG, db, auto } = await setup();
+  auto.schedule('luna', snapWith(PG, { 'luna-hair-back': '#abcdef' }));
+  await auto.flush();
+  assert.equal((await db.get('autosave', 'luna')).fills['luna-hair-back'], '#abcdef');
+});
+
+test('restore drops fills for unknown regions', async () => {
+  const { PG, db, auto } = await setup();
+  await db.put('autosave', { id: 'luna', fills: { 'luna-hair-back': '#ff0000', 'luna-ghost-x': '#00ff00' }, background: 'stars', paint: null, strokeColors: ['#123456'], savedAt: 'x' });
+  const out = await auto.restoreAll(PG.Registry, async () => null);
+  assert.deepEqual(out.luna.fills, { 'luna-hair-back': '#ff0000' });
+  assert.equal(out.luna.background, 'stars');
+  assert.deepEqual(out.luna.strokeColors, [], 'no paint → no stroke colors');
+});
+
+test('restore skips unknown characters and decodes paint', async () => {
+  const { PG, db, auto } = await setup();
+  await db.put('autosave', { id: 'ghost', fills: {}, background: 'white', paint: null, strokeColors: [], savedAt: 'x' });
+  await db.put('autosave', { id: 'luna', fills: {}, background: 'white', paint: new Blob(['png']), strokeColors: ['#aa0000'], savedAt: 'x' });
+  const out = await auto.restoreAll(PG.Registry, async (blob) => ({ kind: 'full', depth: 0, data: blob.size }));
+  assert.deepEqual(Object.keys(out), ['luna']);
+  assert.equal(out.luna.paint.data, 3);
+  assert.deepEqual(out.luna.strokeColors, ['#aa0000']);
+});
+
+test('a paint that fails to decode restores without paint', async () => {
+  const { PG, db, auto } = await setup();
+  await db.put('autosave', { id: 'luna', fills: { 'luna-hair-back': '#ff0000' }, background: 'white', paint: new Blob(['bad']), strokeColors: ['#aa0000'], savedAt: 'x' });
+  const out = await auto.restoreAll(PG.Registry, async () => { throw new Error('bad png'); });
+  assert.equal(out.luna.paint, null);
+  assert.equal(out.luna.fills['luna-hair-back'], '#ff0000');
+});
+
+test('autosave with no db is a no-op', async () => {
+  const { PG, clock, auto } = await setup({ failOpen: true });
+  auto.schedule('luna', snapWith(PG, { 'luna-hair-back': '#111111' }));
+  await clock.advance(2000);
+  await auto.flush();
+  assert.deepEqual(await auto.restoreAll(PG.Registry, async () => null), {});
+});

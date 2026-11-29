@@ -1,0 +1,55 @@
+'use strict';
+const test = require('node:test');
+const assert = require('./helpers/assert');
+const { loadPG } = require('./helpers/load');
+
+const load = () => loadPG(['js/core/db.js', 'js/core/backup.js'], { Blob, btoa, atob });
+
+async function filledDb(PG) {
+  const db = await PG.DB.open(PG.DB.memoryBackend());
+  await db.put('art', { id: 'a1', characterId: 'luna', thumb: new Blob(['thumb-bytes'], { type: 'image/png' }), state: { fills: { x: '#fff' }, paint: null } });
+  await db.put('autosave', { id: 'luna', fills: { y: '#000' }, paint: new Blob([new Uint8Array([0, 255, 128])], { type: 'image/png' }) });
+  await db.put('progress', { id: 'stars', count: 4 });
+  return db;
+}
+
+test('export then import into an empty db round-trips all stores including blobs', async () => {
+  const PG = load();
+  const src = await filledDb(PG);
+  const file = await PG.Backup.export(src);
+  assert.equal(file.type, 'application/json');
+  const parsed = JSON.parse(await file.text());
+  assert.equal(parsed.app, 'idol-hunters');
+  assert.equal(parsed.version, 1);
+
+  const dst = await PG.DB.open(PG.DB.memoryBackend());
+  const res = await PG.Backup.import(dst, file);
+  assert.deepEqual(res, { ok: true, added: 1 });
+  const art = await dst.get('art', 'a1');
+  assert.equal(await art.thumb.text(), 'thumb-bytes');
+  assert.equal(art.thumb.type, 'image/png');
+  const auto = await dst.get('autosave', 'luna');
+  assert.deepEqual(Array.from(new Uint8Array(await auto.paint.arrayBuffer())), [0, 255, 128]);
+  assert.equal((await dst.get('progress', 'stars')).count, 4);
+});
+
+test('import merges by id without overwriting', async () => {
+  const PG = load();
+  const file = await PG.Backup.export(await filledDb(PG));
+  const dst = await PG.DB.open(PG.DB.memoryBackend());
+  await dst.put('art', { id: 'a1', characterId: 'kept' });
+  await dst.put('art', { id: 'a2', characterId: 'mine' });
+  const res = await PG.Backup.import(dst, file);
+  assert.equal(res.added, 0);
+  assert.equal((await dst.get('art', 'a1')).characterId, 'kept');
+  assert.equal((await dst.all('art')).length, 2);
+});
+
+test('import rejects malformed file without writing', async () => {
+  const PG = load();
+  const dst = await PG.DB.open(PG.DB.memoryBackend());
+  for (const text of ['{"app":"other","version":1,"stores":{}}', 'not json', '{"app":"idol-hunters","version":1,"stores":{"art":[{"noid":1}]}}']) {
+    assert.deepEqual(await PG.Backup.import(dst, new Blob([text])), { ok: false, error: 'invalid' });
+  }
+  assert.equal((await dst.all('art')).length, 0);
+});
