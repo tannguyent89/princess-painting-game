@@ -52,11 +52,27 @@
   test('load renders four layers with all regions', () => {
     const { stage } = makeStage();
     const L = stage.layers();
-    assert.ok(L.bg instanceof HTMLCanvasElement && L.paint instanceof HTMLCanvasElement);
+    assert.ok(L.bg instanceof HTMLCanvasElement && L.paint instanceof HTMLCanvasElement && L.ink instanceof HTMLCanvasElement);
     assert.equal(L.fillSvg.querySelectorAll('.r').length, PG.Registry.regions(luna()).length);
-    assert.equal(L.inkSvg.querySelectorAll('.r').length, PG.Registry.regions(luna()).length);
     assert.equal(L.paint.width, 900);
-    assert.equal(getComputedStyle(L.inkSvg).pointerEvents, 'none');
+    assert.equal(getComputedStyle(L.ink).pointerEvents, 'none');
+  });
+
+  /** Max ink alpha in a 5x5 canvas-pixel neighborhood of viewBox point (x, y). */
+  function inkAlpha(stage, x, y) {
+    const c = stage.layers().ink;
+    const d = c.getContext('2d').getImageData(Math.round(x * 1.5) - 2, Math.round(y * 1.5) - 2, 5, 5).data;
+    let m = 0;
+    for (let i = 3; i < d.length; i += 4) m = Math.max(m, d[i]);
+    return m;
+  }
+
+  test('ink layer shows only visible outlines', async () => {
+    const { stage } = makeStage();
+    await stage.inkReady;
+    assert.ok(inkAlpha(stage, 300, 282) > 128, 'chin outline visible');
+    assert.ok(inkAlpha(stage, 300, 262) < 40, 'neck top edge hidden behind the face');
+    assert.ok(inkAlpha(stage, 300, 200) < 40, 'face interior has no ink');
   });
 
   test('bucket fills only the clicked region', () => {
@@ -79,7 +95,7 @@
     stage.setTool('fill');
     stage.setColor('#00aa00');
     const skirt = stage.layers().fillSvg.querySelector('#luna-bottom-skirt').getBoundingClientRect();
-    const line = stage.layers().inkSvg.querySelector('.lines path[d^="M270 482"]');
+    const line = stage.layers().fillSvg.querySelector('.lines path[d^="M270 482"]');
     assert.ok(line, 'pleat line exists');
     const lr = line.getBoundingClientRect();
     const x = lr.left + lr.width / 2;

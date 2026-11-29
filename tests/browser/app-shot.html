@@ -1,0 +1,16 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style></head>
+<body><iframe id="f" src="../../index.html"></iframe>
+<script>
+// Screenshot helper: app-shot.html?home=1 keeps the welcome screen; ?theme=1 colors the character.
+const q = new URLSearchParams(location.search);
+if (q.get('w')) Object.assign(document.getElementById('f').style, { width: q.get('w') + 'px', height: q.get('h') + 'px' });
+document.getElementById('f').onload = () => {
+  const w = document.getElementById('f').contentWindow;
+  setTimeout(() => {
+    if (!q.get('home')) w.PGApp.closeHome();
+    if (q.get('theme')) w.PGApp.stage.applyTheme(w.PG.Colors.THEMES[+q.get('theme') - 1].map);
+    if (q.get('char')) w.PGApp.select(q.get('char'));
+    if (q.get('tab')) w.PGApp.actions.tab({ dataset: { tab: q.get('tab') } });
+  }, 100);
+};
+</script></body></html>

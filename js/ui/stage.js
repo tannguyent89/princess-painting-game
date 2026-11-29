@@ -5,7 +5,9 @@
  *   1. <canvas class="layer-bg">    background scene (PG.Backgrounds.draw)
  *   2. <svg class="layer-fill">     the character; bucket fills recolor its .r regions
  *   3. <canvas class="layer-paint"> freehand brush / pencil / eraser / rainbow / sparkle
- *   4. <svg class="layer-ink">      a fill-less copy of the character so outlines stay on top
+ *   4. <canvas class="layer-ink">   the line art rasterized once per character: only the
+ *                                   ink pixels, so outlines stay on top of paint and edges
+ *                                   hidden behind other shapes stay hidden
  *
  * Only the fill layer receives pointer hits, so the bucket always targets the topmost
  * region under the pointer. Every committed action becomes one Snapshot in the
@@ -54,8 +56,9 @@
       this.bg = this._canvas('layer-bg');
       this.paint = this._canvas('layer-paint');
       this.paintCtx = this.paint.getContext('2d', { willReadFrequently: true });
+      this.ink = this._canvas('layer-ink');
+      this.inkReady = Promise.resolve();
       this.fillSvg = null;
-      this.inkSvg = null;
 
       this._bindPointer();
       this._layout();
@@ -119,12 +122,17 @@
       this.def = def;
       this.regions = PG.Registry.regions(def);
       if (this.fillSvg) this.fillSvg.remove();
-      if (this.inkSvg) this.inkSvg.remove();
       this.fillSvg = this._svg('layer-fill', def);
       this.fillSvg.style.pointerEvents = 'auto';
-      this.inkSvg = this._svg('layer-ink', def);
-      this.inkSvg.querySelectorAll('.r').forEach((el) => el.setAttribute('style', 'fill:none'));
-      this.inner.replaceChildren(this.bg, this.fillSvg, this.paint, this.inkSvg);
+      this.inner.replaceChildren(this.bg, this.fillSvg, this.paint, this.ink);
+      const inkCtx = this.ink.getContext('2d');
+      inkCtx.clearRect(0, 0, SIZE.w, SIZE.h);
+      const token = (this._inkToken = {});
+      this.inkReady = Stage.rasterizeInk(def).then((img) => {
+        if (this._inkToken === token) inkCtx.putImageData(img, 0, 0);
+      }).catch(() => {
+        /* if rasterizing fails the fill layer still shows its own outlines */
+      });
       this._apply(this.history.current());
       this._emit();
     }
@@ -354,9 +362,9 @@
       this._commit({ fills: { ...(state.fills || {}) }, background: state.background || 'white', paint }, 'fill');
     }
 
-    /** @returns {{bg: HTMLCanvasElement, fillSvg: SVGSVGElement, paint: HTMLCanvasElement, inkSvg: SVGSVGElement}} */
+    /** @returns {{bg: HTMLCanvasElement, fillSvg: SVGSVGElement, paint: HTMLCanvasElement, ink: HTMLCanvasElement}} */
     layers() {
-      return { bg: this.bg, fillSvg: this.fillSvg, paint: this.paint, inkSvg: this.inkSvg };
+      return { bg: this.bg, fillSvg: this.fillSvg, paint: this.paint, ink: this.ink };
     }
 
     /**
@@ -387,6 +395,42 @@
       });
     }
   }
+
+  /**
+   * Renders a character's uncolored line art and keeps only the ink: each pixel's
+   * distance from white becomes its alpha, and its color is un-blended from white.
+   * Because the browser composites the shapes in order, occluded edges never appear.
+   * @param {object} def CharacterDef
+   * @returns {Promise<ImageData>} SIZE.w × SIZE.h
+   */
+  Stage.rasterizeInk = function (def) {
+    const src = '<svg xmlns="' + SVG_NS + '" viewBox="0 0 600 900" width="' + SIZE.w + '" height="' + SIZE.h + '">' + def.svg + '</svg>';
+    const img = new Image();
+    return new Promise((resolve, reject) => {
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = SIZE.w;
+        c.height = SIZE.h;
+        const cx = c.getContext('2d', { willReadFrequently: true });
+        cx.drawImage(img, 0, 0, SIZE.w, SIZE.h);
+        const data = cx.getImageData(0, 0, SIZE.w, SIZE.h);
+        const p = data.data;
+        for (let i = 0; i < p.length; i += 4) {
+          const a = p[i + 3] / 255;
+          const w = (255 - Math.min(p[i], p[i + 1], p[i + 2])) / 255;
+          if (a === 0 || w < 0.03) {
+            p[i + 3] = 0;
+            continue;
+          }
+          for (let k = 0; k < 3; k++) p[i + k] = Math.max(0, Math.min(255, (p[i + k] - (1 - w) * 255) / w));
+          p[i + 3] = Math.min(255, a * w * 1.14 * 255);
+        }
+        resolve(data);
+      };
+      img.onerror = reject;
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src);
+    });
+  };
 
   Stage.SIZE = SIZE;
   PG.Stage = Stage;
