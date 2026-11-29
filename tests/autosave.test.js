@@ -90,3 +90,46 @@ test('autosave with no db is a no-op', async () => {
   await auto.flush();
   assert.deepEqual(await auto.restoreAll(PG.Registry, async () => null), {});
 });
+
+test('paint is encoded once per paint state and encoding starts when scheduled', async () => {
+  const PG = loadPG(CORE, { Blob, setTimeout, clearTimeout, WeakMap });
+  const db = await PG.DB.open(PG.DB.memoryBackend());
+  const clock = fakeTimers();
+  let encodes = 0;
+  const auto = new PG.Autosave(db, { setTimer: clock.setTimer, clearTimer: clock.clearTimer, encodePaint: async () => (encodes++, new Blob(['png'])) });
+  const paint = { kind: 'full', depth: 0, data: [] };
+  auto.schedule('luna', { ...PG.State.empty(), paint, fills: { 'luna-hair-back': '#111111' } });
+  assert.equal(encodes, 1, 'encoding started before the timer fires');
+  auto.schedule('luna', { ...PG.State.empty(), paint, fills: { 'luna-hair-back': '#222222' } });
+  await clock.advance(1000);
+  assert.equal(encodes, 1, 'a fill-only change reuses the encoded paint');
+  const rec = await db.get('autosave', 'luna');
+  assert.equal(rec.fills['luna-hair-back'], '#222222');
+  assert.equal(await rec.paint.text(), 'png');
+});
+
+test('a failed paint encode keeps the previous autosave instead of saving no brush strokes', async () => {
+  const PG = loadPG(CORE, { Blob, setTimeout, clearTimeout, WeakMap });
+  const db = await PG.DB.open(PG.DB.memoryBackend());
+  await db.put('autosave', { id: 'luna', fills: { 'luna-hair-back': '#abcdef' }, background: 'white', paint: new Blob(['good']), strokeColors: [], savedAt: 'x' });
+  const auto = new PG.Autosave(db, { encodePaint: async () => null });
+  auto.schedule('luna', { ...PG.State.empty(), paint: { kind: 'full', depth: 0, data: [] }, fills: {} });
+  await auto.flush();
+  const rec = await db.get('autosave', 'luna');
+  assert.equal(await rec.paint.text(), 'good', 'old record kept');
+});
+
+test('writes for one character land in order', async () => {
+  const PG = loadPG(CORE, { Blob, setTimeout, clearTimeout, WeakMap });
+  const db = await PG.DB.open(PG.DB.memoryBackend());
+  let release;
+  const slow = new Promise((r) => (release = r));
+  const auto = new PG.Autosave(db, { encodePaint: () => slow.then(() => new Blob(['old'])) });
+  auto.schedule('luna', { ...PG.State.empty(), paint: { kind: 'full', depth: 0, data: [] }, fills: { 'luna-hair-back': '#000001' } });
+  const first = auto.flush();
+  auto.schedule('luna', { ...PG.State.empty(), fills: { 'luna-hair-back': '#000002' } });
+  const second = auto.flush();
+  release();
+  await Promise.all([first, second]);
+  assert.equal((await db.get('autosave', 'luna')).fills['luna-hair-back'], '#000002', 'newest change wins');
+});

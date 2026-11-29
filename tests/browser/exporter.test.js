@@ -92,4 +92,24 @@
     assert.equal(stage.history.stack.length, before, 'no history change');
     assert.equal(stage.snapshot().fills['luna-bottom-skirt'], '#00ff00', 'live work kept');
   });
+
+  test('export frees its temporary canvases', async () => {
+    const stage = makeStage();
+    paintStroke(stage);
+    const made = [];
+    const real = document.createElement.bind(document);
+    document.createElement = (tag, ...rest) => {
+      const el = real(tag, ...rest);
+      if (String(tag).toLowerCase() === 'canvas') made.push(el);
+      return el;
+    };
+    try {
+      await PG.Exporter.entry(stage, luna());
+    } finally {
+      document.createElement = real;
+    }
+    assert.ok(made.length >= 4, 'made ' + made.length);
+    const kept = made.filter((c) => c.width !== 0);
+    assert.equal(kept.length, 0, kept.length + ' canvases still hold memory');
+  });
 })();

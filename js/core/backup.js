@@ -61,9 +61,22 @@
     return PG.DB.STORES.every((s) => doc.stores[s] === undefined || (Array.isArray(doc.stores[s]) && doc.stores[s].every((r) => r && typeof r.id === 'string')));
   }
 
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+  /** Shape checks per store, run on decoded records so a broken record never reaches the device. */
+  const RECORD_OK = {
+    art: (r) => typeof r.characterId === 'string' && isBlob(r.thumb) && isBlob(r.png) && isObj(r.state) && isObj(r.state.fills),
+    autosave: (r) => isObj(r.fills) && (r.paint === null || r.paint === undefined || isBlob(r.paint)),
+    progress: () => true,
+  };
+
+  /** An autosave with nothing in it (just looked at, never colored) may be replaced by a backup. */
+  const isBlankAutosave = (r) => !r.paint && (!r.fills || Object.keys(r.fills).length === 0);
+
   /**
-   * Imports a backup. Validates the whole file before writing anything.
-   * @returns {Promise<{ok: true, added: number} | {ok: false, error: 'invalid'}>} added = new pictures
+   * Imports a backup. Decodes and checks every record before writing anything; merges by id
+   * without overwriting existing pictures (a blank autosave on this device may be replaced).
+   * @returns {Promise<{ok: true, added: number} | {ok: false, error: 'invalid'|'quota'}>} added = new pictures
    */
   async function importAll(db, blob) {
     let doc;
@@ -73,13 +86,27 @@
       return { ok: false, error: 'invalid' };
     }
     if (!valid(doc)) return { ok: false, error: 'invalid' };
-    let added = 0;
-    for (const s of PG.DB.STORES) {
-      for (const rec of doc.stores[s] || []) {
-        if (await db.get(s, rec.id)) continue; // never overwrite what is already on this device
-        await db.put(s, decode(rec));
-        if (s === 'art') added++;
+    const decoded = {};
+    try {
+      for (const s of PG.DB.STORES) {
+        decoded[s] = (doc.stores[s] || []).map(decode);
+        if (!decoded[s].every((r) => RECORD_OK[s](r))) return { ok: false, error: 'invalid' };
       }
+    } catch (e) {
+      return { ok: false, error: 'invalid' }; // e.g. an image that isn't valid base64
+    }
+    let added = 0;
+    try {
+      for (const s of PG.DB.STORES) {
+        for (const rec of decoded[s]) {
+          const existing = await db.get(s, rec.id);
+          if (existing && !(s === 'autosave' && isBlankAutosave(existing))) continue; // never overwrite real work
+          await db.put(s, rec);
+          if (s === 'art') added++;
+        }
+      }
+    } catch (e) {
+      return { ok: false, error: e && e.name === 'QuotaExceededError' ? 'quota' : 'invalid' };
     }
     return { ok: true, added };
   }

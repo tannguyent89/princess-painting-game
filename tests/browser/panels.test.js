@@ -257,6 +257,77 @@
     await w.PGApp.db.clear('autosave');
   });
 
+
+  test('a challenge never wipes the work on its character', async () => {
+    const { w } = await appFrame();
+    await w.PGApp.restored;
+    w.PGApp.select('luna');
+    w.PGApp.stage.applyTheme({ hair: '#ff0000' });
+    w.PGApp.startChallenge('luna');
+    assert.equal(Object.keys(w.PGApp.stage.snapshot().fills).length, 0, 'challenge starts blank');
+    w.PGApp.actions['exit-challenge']();
+    await sleep(50);
+    assert.equal(w.PGApp.stage.snapshot().fills['luna-hair-back'], '#ff0000', 'work is back after the challenge');
+    await w.PGApp.db.clear('autosave');
+  });
+
+  test('opening a saved picture keeps the current work in My Art first', async () => {
+    const { w } = await appFrame();
+    await w.PGApp.restored;
+    await w.PGApp.db.clear('art');
+    w.PGApp.select('luna');
+    w.PGApp.stage.applyTheme({ hair: '#00aa00' });
+    await w.PGApp.openEntry({ characterId: 'luna', characterName: 'Luna', state: { fills: { 'luna-hair-back': '#0000ff' }, background: 'white', paint: null } });
+    const art = await w.PGApp.artStore.list();
+    assert.equal(art.length, 1, 'previous work saved');
+    assert.equal(art[0].state.fills['luna-hair-back'], '#00aa00');
+    assert.equal(w.PGApp.stage.snapshot().fills['luna-hair-back'], '#0000ff', 'saved picture opened');
+    await w.PGApp.db.clear('art');
+    await w.PGApp.db.clear('autosave');
+  });
+
+  test('just looking at a character writes no blank autosave', async () => {
+    const { w } = await appFrame();
+    await w.PGApp.restored;
+    await w.PGApp.db.clear('autosave');
+    w.PGApp.select('kai');
+    w.PGApp.select('dex');
+    await w.PGApp.autosave.flush();
+    assert.equal((await w.PGApp.db.all('autosave')).length, 0);
+  });
+
+  test('backup only says ready when the share sheet succeeded', async () => {
+    const { w, d } = await appFrame();
+    await w.PGApp.ready;
+    w.navigator.canShare = () => true;
+    w.navigator.share = () => Promise.reject(new w.DOMException('cancelled', 'AbortError'));
+    await w.PGApp.backupArt();
+    assert.ok(![...d.querySelectorAll('.toast')].some((t) => t.textContent.includes('Backup ready')), 'no success after cancel');
+    w.navigator.share = () => Promise.reject(new w.DOMException('needs a tap', 'NotAllowedError'));
+    await w.PGApp.backupArt();
+    const modal = d.querySelector('.modal');
+    assert.ok(modal && modal.textContent.includes('Share backup'), 'offers a fresh tap to share');
+    let shared = 0;
+    w.navigator.share = () => (shared++, Promise.resolve());
+    [...modal.querySelectorAll('button')].find((b) => b.textContent.includes('Share backup')).click();
+    await sleep(50);
+    assert.equal(shared, 1);
+    assert.ok([...d.querySelectorAll('.toast')].some((t) => t.textContent.includes('Backup ready')));
+  });
+
+  test('a damaged saved picture never breaks My Gallery', async () => {
+    const { w, d } = await appFrame();
+    await w.PGApp.ready;
+    await w.PGApp.db.clear('art');
+    await w.PGApp.db.put('art', { id: 'broken', characterId: 'luna', characterName: 'Luna', createdAt: new Date().toISOString() });
+    w.PGApp.actions.gallery();
+    await sleep(300);
+    const grid = d.querySelector('.saved-grid');
+    assert.ok(!grid.textContent.includes('Loading'), 'gallery rendered');
+    assert.equal(grid.querySelectorAll('.saved').length, 1, 'damaged card shown with a placeholder so it can be deleted');
+    await w.PGApp.db.clear('art');
+  });
+
   test('every button in index.html does something', async () => {
     const frame = document.createElement('iframe');
     frame.style.cssText = 'width:1300px;height:850px;border:0;position:absolute;left:0;top:0;';

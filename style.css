@@ -118,6 +118,14 @@ h3 { font-size: 0.95rem; color: var(--purple-deep); margin: 14px 0 8px; letter-s
   box-shadow: var(--shadow);
 }
 
+/* iPad home-screen mode draws the status bar over the page: keep the UI clear of it */
+.app {
+  padding-top: max(12px, env(safe-area-inset-top));
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
 /* ---------- top bar ---------- */
 .topbar { display: flex; align-items: center; gap: 12px; padding: 0 14px; }
 .logo { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
@@ -354,6 +362,7 @@ select { flex: 1; height: 38px; border-radius: 999px; border: 0; padding: 0 12px
 .saved-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
 .saved { margin: 0; background: linear-gradient(180deg, #fff, #f6efff); border-radius: 16px; padding: 8px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 6px; animation: cardIn 0.3s ease both; }
 .saved img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; background: #fff; }
+.saved-missing { width: 100%; aspect-ratio: 2 / 3; border-radius: 10px; background: var(--lavender); display: grid; place-items: center; font-size: 2.4rem; }
 .saved figcaption { display: flex; flex-direction: column; line-height: 1.2; }
 .saved figcaption small { color: var(--muted); font-size: 0.7rem; }
 .saved-actions { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -391,6 +400,10 @@ body.neon-mode .char-title strong { color: #fff; text-shadow: 0 0 10px #ff2bd6; 
     grid-template-rows: var(--top-h) minmax(0, 1fr) auto var(--bottom-h);
     grid-template-areas: "top" "stage" "right" "bottom";
     gap: 8px; padding: 8px;
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
   .topbar { gap: 6px; padding: 0 8px; }
   .logo-main { display: none; }

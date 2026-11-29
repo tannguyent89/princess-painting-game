@@ -196,6 +196,12 @@
     _down(e) {
       if (!this.def || (e.button !== undefined && e.button > 0)) return;
       e.preventDefault();
+      // a new primary touch means every earlier finger has lifted, even if a lift event was lost
+      if (e.isPrimary) {
+        this._endStroke(true);
+        this.pointers.clear();
+        this.gesture = false;
+      }
       this.pointers.add(e.pointerId);
       // A second finger never paints. Within 150 ms it means the first touch was the start of a
       // pinch, so its marks are thrown away; later, the stroke so far is kept as one step.
@@ -349,13 +355,19 @@
     /**
      * Replaces a character's history with one snapshot (used when restoring autosave).
      * Shows it right away if that character is on screen.
+     * @param {{onlyIfUntouched?: boolean}} [opts] skip characters with undo steps or a stroke in progress
+     * @returns {boolean} whether the snapshot was applied
      */
-    seed(characterId, snap) {
-      this.sessions.get(characterId).history.reset(snap);
+    seed(characterId, snap, opts = {}) {
+      const history = this.sessions.get(characterId).history;
+      // never replace work the player has already started this session
+      if (opts.onlyIfUntouched && (history.canUndo() || history.canRedo() || (this.stroking && this.def && this.def.id === characterId))) return false;
+      history.reset(snap);
       if (this.def && this.def.id === characterId) {
         this._apply(snap);
         this._emit();
       }
+      return true;
     }
 
     /** @param {string} bg Backgrounds id or "solid:#rrggbb" */
@@ -402,6 +414,7 @@
         const cx = c.getContext('2d');
         cx.drawImage(img, 0, 0, SIZE.w, SIZE.h);
         paint = PG.Paint.full(SIZE.w, SIZE.h, cx.getImageData(0, 0, SIZE.w, SIZE.h).data);
+        c.width = c.height = 0;
       }
       const snap = { fills: { ...(state.fills || {}) }, background: state.background || 'white', paint };
       if (this.def && this.def.id === id) this._commit(snap, 'fill');
@@ -465,6 +478,7 @@
         const cx = c.getContext('2d', { willReadFrequently: true });
         cx.drawImage(img, 0, 0, W, H);
         const data = cx.getImageData(0, 0, W, H);
+        c.width = c.height = 0; // free the scratch canvas right away
         const p = data.data;
         for (let i = 0; i < p.length; i += 4) {
           const a = p[i + 3] / 255;

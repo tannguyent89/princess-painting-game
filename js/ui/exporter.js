@@ -21,6 +21,11 @@
    * @param {number} [scale=1] 1 → 900×1350, 4/3 → 1200×1800
    * @returns {Promise<HTMLCanvasElement>}
    */
+  /** Frees a canvas's pixel memory now instead of waiting for GC (iPad Safari caps total canvas memory). */
+  function release(canvas) {
+    if (canvas) canvas.width = canvas.height = 0;
+  }
+
   async function compose(stage, scale = 1) {
     const { w, h } = PG.Stage.SIZE;
     const W = Math.round(w * scale);
@@ -56,6 +61,7 @@
 
     // 3. freehand paint
     ctx.drawImage(paintCopy, 0, 0, W, H);
+    release(paintCopy);
 
     // 4. ink re-rasterized at export size so outlines stay sharp
     const ink = await PG.Stage.rasterizeInk(def, W);
@@ -64,6 +70,7 @@
     inkCanvas.height = H;
     inkCanvas.getContext('2d').putImageData(ink, 0, 0);
     ctx.drawImage(inkCanvas, 0, 0);
+    release(inkCanvas);
     return canvas;
   }
 
@@ -82,9 +89,14 @@
   async function composeState(def, state, scale = 1) {
     const host = document.createElement('div');
     const hidden = new PG.Stage(host, {});
-    hidden.load(def);
-    await hidden.restore(state);
-    return compose(hidden, scale);
+    try {
+      hidden.load(def);
+      await hidden.restore(state);
+      return await compose(hidden, scale);
+    } finally {
+      const l = hidden.layers();
+      [l.bg, l.paint, l.ink].forEach(release);
+    }
   }
 
   /**
@@ -101,7 +113,7 @@
   }
 
   async function downloadCanvas(canvas, def) {
-    const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+    const blob = await pngAndRelease(canvas);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -146,9 +158,18 @@
     });
   }
 
+  /** Encodes a temporary canvas, then frees it. */
+  async function pngAndRelease(canvas) {
+    try {
+      return await toPng(canvas);
+    } finally {
+      release(canvas);
+    }
+  }
+
   /** @returns {Promise<Blob>} 240×360 PNG */
   async function thumbnail(stage) {
-    return toPng(await compose(stage, 240 / PG.Stage.SIZE.w));
+    return pngAndRelease(await compose(stage, 240 / PG.Stage.SIZE.w));
   }
 
   /**
@@ -167,8 +188,8 @@
     }
     const [thumb, png, paint] = await Promise.all([
       thumbnail(stage),
-      compose(stage, 4 / 3).then(toPng),
-      paintCopy ? toPng(paintCopy) : null,
+      compose(stage, 4 / 3).then(pngAndRelease),
+      paintCopy ? pngAndRelease(paintCopy) : null,
     ]);
     return {
       kind: 'color',
@@ -180,5 +201,5 @@
     };
   }
 
-  PG.Exporter = { compose, composeState, fileName, download, downloadState, thumbnail, entry, toPng };
+  PG.Exporter = { compose, composeState, fileName, download, downloadState, thumbnail, entry, toPng, release };
 })(typeof window !== 'undefined' ? window : globalThis);

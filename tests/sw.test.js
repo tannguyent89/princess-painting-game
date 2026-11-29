@@ -68,3 +68,45 @@ test('single-file build has no service worker or manifest', () => {
   assert.ok(html.includes('window.PG_SINGLE_FILE = true;'), 'single-file flag set so the app skips service worker registration');
   assert.ok(read('script.js').includes('if (window.PG_SINGLE_FILE) return;'), 'registration honours the flag');
 });
+
+/** Runs sw.js with fake caches; returns the registered handlers and a log of cache calls. */
+function swHarness() {
+  const handlers = {};
+  const log = { addAll: null, opened: [], globalMatch: 0 };
+  const cache = { addAll: async (reqs) => { log.addAll = reqs; }, match: async () => 'hit' };
+  const ctx = {
+    self: { addEventListener: (t, fn) => (handlers[t] = fn), location: { origin: 'https://x.test' } },
+    caches: { open: async (n) => (log.opened.push(n), cache), match: async () => (log.globalMatch++, 'global'), keys: async () => [] },
+    fetch: async () => 'network',
+    Request: class { constructor(url, init) { this.url = url; this.cache = init && init.cache; } },
+    URL,
+    Response: { error: () => 'error' },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(read('sw.js'), ctx);
+  return { handlers, log };
+}
+
+test('install bypasses the HTTP cache so a new version never precaches stale files', async () => {
+  const { handlers, log } = swHarness();
+  let p;
+  handlers.install({ waitUntil: (x) => (p = x) });
+  await p;
+  assert.ok(log.addAll.length > 20);
+  assert.ok(log.addAll.every((r) => r.cache === 'reload'), 'every precache request uses cache: reload');
+});
+
+test('fetch serves from this version\'s own cache', async () => {
+  const { handlers, log } = swHarness();
+  let p;
+  handlers.fetch({ request: { method: 'GET', url: 'https://x.test/js/core/db.js', mode: 'no-cors' }, respondWith: (x) => (p = x) });
+  assert.equal(await p, 'hit');
+  assert.equal(log.globalMatch, 0, 'never uses the global caches.match');
+  assert.ok(log.opened.every((n) => n === 'idol-hunters-' + swConstants().VERSION));
+});
+
+test('standalone iPad layout keeps clear of the status bar', () => {
+  const css = read('style.css');
+  assert.ok(/padding-top:[^;]*env\(safe-area-inset-top/.test(css), 'top safe-area padding');
+  assert.ok(/env\(safe-area-inset-left/.test(css) && /env\(safe-area-inset-right/.test(css), 'side safe-area padding');
+});

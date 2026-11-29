@@ -401,4 +401,29 @@
     stage.undo();
     assert.ok(!PG.State.usedColors(stage.snapshot()).includes('#123456'));
   });
+
+  test('seed with onlyIfUntouched never replaces fresh work', () => {
+    const { stage } = makeStage();
+    stage.applyTheme({ hair: '#ff0000' });
+    const seeded = stage.seed('luna', { ...PG.State.empty(), fills: { 'luna-hair-back': '#0000ff' } }, { onlyIfUntouched: true });
+    assert.equal(seeded, false);
+    assert.equal(stage.snapshot().fills['luna-hair-back'], '#ff0000');
+    assert.equal(stage.seed('mochi', { ...PG.State.empty(), fills: { 'mochi-fur-body': '#00ff00' } }, { onlyIfUntouched: true }), true);
+  });
+
+  test('a missed finger lift never leaves painting stuck', () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    stage.setSize(20);
+    const r = stage.layers().paint.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    fireId('pointerdown', r.left + 100, r.top + 300, 7);
+    fireId('pointerdown', r.left + 200, r.top + 300, 8);
+    fireId('pointerup', r.left + 200, r.top + 300, 8, inner); // the lift of finger 7 is never delivered
+    assert.equal(stage.gesture, true);
+    fireId('pointerdown', r.left + 100, r.top + 400, 7); // a new primary touch
+    fireId('pointermove', r.left + 180, r.top + 400, 7, inner);
+    fireId('pointerup', r.left + 180, r.top + 400, 7, inner);
+    assert.ok(alphaAt(stage, r.left + 140, r.top + 400) > 0, 'painting works again');
+  });
 })();

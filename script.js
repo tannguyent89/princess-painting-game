@@ -208,7 +208,9 @@
     } else if (pct < 100) app.celebrated.delete(info.characterId);
     if (autosaveReady && info.characterId) {
       const snap = stage.snapshot();
-      if (lastSaved.get(info.characterId) !== snap) {
+      // just looking at a character must not write a blank save (it would block a backup restore)
+      const touched = stage.history.canUndo() || lastSaved.has(info.characterId);
+      if (touched && lastSaved.get(info.characterId) !== snap) {
         lastSaved.set(info.characterId, snap);
         autosave.schedule(info.characterId, snap);
       }
@@ -269,10 +271,8 @@
     const img = cx.createImageData(SIZE.w, SIZE.h);
     PG.Paint.render(snap.paint, img.data, SIZE.w, SIZE.h);
     cx.putImageData(img, 0, 0);
-    return new Promise((res) => c.toBlob((b) => {
-      c.width = c.height = 0; // free canvas memory right away (iPad Safari limit)
-      res(b);
-    }, 'image/png'));
+    // toPng falls back if toBlob stalls in a background page; the canvas is freed either way
+    return PG.Exporter.toPng(c).finally(() => PG.Exporter.release(c));
   }
 
   /** PNG Blob → PaintRef */
@@ -283,6 +283,7 @@
     c.height = SIZE.h;
     const cx = c.getContext('2d', { willReadFrequently: true });
     cx.drawImage(bmp, 0, 0, SIZE.w, SIZE.h);
+    if (bmp.close) bmp.close();
     const data = cx.getImageData(0, 0, SIZE.w, SIZE.h).data;
     c.width = c.height = 0;
     return PG.Paint.full(SIZE.w, SIZE.h, data);
@@ -329,10 +330,23 @@
 
   const MISSING = "This picture's character isn't here anymore";
 
+  /** @returns {boolean} true when a picture has any colors or brush strokes */
+  const hasWork = (snap) => Object.keys(snap.fills).length > 0 || !!snap.paint;
+
   /** Loads a saved entry onto its character as one undoable step. */
   async function openEntry(entry) {
-    if (!PG.Registry.byId(entry.characterId)) return PG.Panels.toast(MISSING, 'error');
+    const def = PG.Registry.byId(entry.characterId);
+    if (!def) return PG.Panels.toast(MISSING, 'error');
     select(entry.characterId);
+    // never lose what she was coloring: keep it in My Art before opening the saved picture
+    if (hasWork(stage.snapshot()) && artStore.available) {
+      try {
+        const res = await artStore.save(await PG.Exporter.entry(stage, def));
+        if (res.ok) PG.Panels.toast('Your ' + def.name + ' was kept in My Gallery ✦', 'info');
+      } catch (e) {
+        /* keep going: opening still works, the live picture is just replaced as an undo step */
+      }
+    }
     try {
       await stage.restore(entry.state);
     } catch (err) {
@@ -362,7 +376,8 @@
       const name = 'idol-hunters-backup-' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '.json';
       const file = new File([blob], name, { type: 'application/json' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file] }).catch(() => {});
+        await shareBackup(file);
+        return;
       } else {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(file);
@@ -378,6 +393,28 @@
     }
   });
 
+  /**
+   * Opens the share sheet with the backup. Cancelling is quiet. If Safari refuses because the
+   * tap was too long ago (building a big backup takes a moment), ask for one more tap.
+   */
+  async function shareBackup(file) {
+    try {
+      await navigator.share({ files: [file] });
+      PG.Panels.toast('Backup ready ✦', 'success');
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      if (e && e.name === 'NotAllowedError') {
+        PG.Panels.modal({
+          title: 'Your backup is ready',
+          body: PG.Panels.h('p', {}, 'Tap below to save or send the backup file.'),
+          actions: [{ label: 'Cancel' }, { label: '📤 Share backup', kind: 'primary', onClick: () => { shareBackup(file); } }],
+        });
+        return;
+      }
+      PG.Panels.toast('Could not share the backup', 'error');
+    }
+  }
+
   /** Lets a grown-up pick a backup file and merges it in. */
   function restoreArt(onDone) {
     if (!db.available) return PG.Panels.toast(PG.ArtStore.MESSAGES.unavailable, 'error');
@@ -387,9 +424,17 @@
     input.addEventListener('change', async () => {
       const file = input.files && input.files[0];
       if (!file) return;
-      const res = await PG.Backup.import(db, file);
-      if (res.ok) PG.Panels.toast('Restored ' + res.added + ' picture' + (res.added === 1 ? '' : 's') + ' ✦', 'success');
-      else PG.Panels.toast("That file isn't an Idol Hunters backup", 'error');
+      try {
+        await autosave.flush();
+        const res = await PG.Backup.import(db, file);
+        if (res.ok) {
+          await restoreWork(); // bring imported in-progress pictures into characters she hasn't touched
+          PG.Panels.toast('Restored ' + res.added + ' picture' + (res.added === 1 ? '' : 's') + ' ✦', 'success');
+        } else if (res.error === 'quota') PG.Panels.toast(PG.ArtStore.MESSAGES.quota, 'error');
+        else PG.Panels.toast("That file isn't an Idol Hunters backup", 'error');
+      } catch (e) {
+        PG.Panels.toast('Could not restore that backup', 'error');
+      }
       if (onDone) onDone();
     });
     input.click();
@@ -420,8 +465,10 @@
         return;
       }
       grid.replaceChildren(...entries.map((e) => h('figure', { class: 'saved' },
-        h('img', { src: thumbUrl(e.thumb), alt: e.characterName + ' artwork' }),
-        h('figcaption', {}, h('strong', {}, e.characterName), h('small', {}, new Date(e.createdAt).toLocaleString())),
+        e.thumb instanceof Blob
+          ? h('img', { src: thumbUrl(e.thumb), alt: (e.characterName || 'Saved') + ' artwork' })
+          : h('div', { class: 'saved-missing', role: 'img', 'aria-label': 'Picture unavailable' }, '🖼️'),
+        h('figcaption', {}, h('strong', {}, e.characterName || 'Saved picture'), h('small', {}, e.createdAt ? new Date(e.createdAt).toLocaleString() : '')),
         h('div', { class: 'saved-actions' },
           h('button', { class: 'btn small primary', onclick: async () => { m.close(); await openEntry(e); PG.Panels.toast('Opened ' + e.characterName, 'success'); } }, 'Open'),
           h('button', { class: 'btn small', onclick: () => downloadEntry(e) }, 'Download'),
@@ -451,13 +498,21 @@
     return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
   }
 
-  function startChallenge() {
+  /**
+   * @param {string} [characterId] force a character (tests); otherwise a random one, preferring
+   *        characters she hasn't colored yet
+   */
+  function startChallenge(characterId) {
     endChallenge(false);
-    const c = PG.Challenge.create(Math.random, PG.Registry.all());
+    const blank = PG.Registry.all().filter((d) => !hasWork(stage.sessions.get(d.id).history.current()));
+    const c = PG.Challenge.create(Math.random, blank.length ? blank : PG.Registry.all());
+    if (characterId && PG.Registry.byId(characterId)) c.characterId = characterId;
     closeHome();
     select(c.characterId);
+    // her work on this character comes back when the challenge ends
+    const before = stage.sessions.get(c.characterId).history.current();
     stage.resetCharacter();
-    app.challenge = Object.assign(c, { endsAt: Date.now() + c.durationSec * 1000, timer: null });
+    app.challenge = Object.assign(c, { endsAt: Date.now() + c.durationSec * 1000, timer: null, before });
     if (typeof app.color !== 'string' || !c.palette.includes(app.color)) {
       app.color = c.palette[0];
       stage.setColor(app.color);
@@ -479,7 +534,7 @@
       const left = Math.max(0, Math.round((app.challenge.endsAt - Date.now()) / 1000));
       time.textContent = fmtTime(left);
       time.classList.toggle('urgent', left <= 20);
-      if (left === 0) finishChallenge();
+      if (left === 0 && !app.challenge.finishing) finishChallenge();
     }, 250);
     renderPalette();
     showTab('colors');
@@ -489,17 +544,30 @@
 
   function endChallenge(rerender = true) {
     if (!app.challenge) return;
-    clearInterval(app.challenge.timer);
+    const c = app.challenge;
+    clearInterval(c.timer);
     app.challenge = null;
+    if (c.before && hasWork(c.before)) stage.seed(c.characterId, c.before);
     $('#challenge-bar').hidden = true;
     $('#challenge-bar').replaceChildren();
     document.body.classList.remove('in-challenge');
     if (rerender) renderPalette();
   }
 
-  function finishChallenge() {
+  async function finishChallenge() {
     const c = app.challenge;
     if (!c) return;
+    c.finishing = true;
+    clearInterval(c.timer);
+    // keep the challenge picture in My Art before her earlier work is put back
+    if (stage.def && stage.def.id === c.characterId && hasWork(stage.snapshot()) && artStore.available) {
+      try {
+        await artStore.save(await PG.Exporter.entry(stage, PG.Registry.byId(c.characterId)));
+      } catch (e) {
+        /* scoring still happens even if saving failed */
+      }
+    }
+    if (app.challenge !== c) return; // ended meanwhile
     // score the challenge character, whatever is on screen
     const def = PG.Registry.byId(c.characterId);
     const completion = PG.State.completion(stage.sessions.get(def.id).history.current(), PG.Registry.regions(def));
@@ -603,15 +671,14 @@
   async function restoreWork() {
     const restored = await autosave.restoreAll(PG.Registry, decodePaint);
     for (const [id, snap] of Object.entries(restored)) {
-      stage.seed(id, snap);
-      lastSaved.set(id, stage.sessions.get(id).history.current());
+      if (stage.seed(id, snap, { onlyIfUntouched: true })) lastSaved.set(id, stage.sessions.get(id).history.current());
     }
     autosaveReady = true;
   }
 
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
-    window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, artStore, openEntry, downloadEntry };
+    window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt };
     registerServiceWorker();
     window.PGApp.ready = openStorage();
     window.PGApp.restored = window.PGApp.ready.then(restoreWork).catch(() => {
