@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('./helpers/assert');
 const { loadPG } = require('./helpers/load');
 
-const load = () => loadPG(['js/core/db.js', 'js/core/backup.js'], { Blob, btoa, atob });
+const load = () => loadPG(['js/core/db.js', 'js/core/backup.js'], { Blob, btoa, atob, setTimeout, clearTimeout });
 
 async function filledDb(PG) {
   const db = await PG.DB.open(PG.DB.memoryBackend());

@@ -578,6 +578,15 @@
     if (fn) fn(btn, e);
   }
 
+  // —— offline app ——
+
+  /** Registers the service worker on http(s) so the app works offline (not on file:// or the single file). */
+  function registerServiceWorker() {
+    if (window.PG_SINGLE_FILE) return;
+    if (!/^https?:$/.test(location.protocol) || !('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline mode unavailable:', e && e.message));
+  }
+
   // —— boot ——
 
   /** Opens storage; the app works without it (saving then shows a friendly message). */
@@ -603,6 +612,7 @@
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
     window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, artStore, openEntry, downloadEntry };
+    registerServiceWorker();
     window.PGApp.ready = openStorage();
     window.PGApp.restored = window.PGApp.ready.then(restoreWork).catch(() => {
       autosaveReady = true; // storage failed: painting still works, nothing to restore

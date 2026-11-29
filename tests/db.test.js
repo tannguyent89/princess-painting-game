@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('./helpers/assert');
 const { loadPG } = require('./helpers/load');
 
-const load = () => loadPG(['js/core/db.js'], { Blob });
+const load = () => loadPG(['js/core/db.js'], { Blob, setTimeout, clearTimeout });
 
 test('put/get/all/delete round-trip per store', async () => {
   const { DB } = load();
@@ -48,4 +48,14 @@ test('blob sizes count toward the memory quota', async () => {
   const { DB } = load();
   const db = await DB.open(DB.memoryBackend({ quotaBytes: 100 }));
   await assert.rejects(db.put('art', { id: 'b', png: new Blob(['y'.repeat(500)]) }), (e) => e.name === 'QuotaExceededError');
+});
+
+test('a backend that never opens times out as unavailable', async () => {
+  const { DB } = load();
+  const hanging = { ...DB.memoryBackend(), open: () => new Promise(() => {}) };
+  const started = Date.now();
+  const db = await DB.open(hanging, { timeoutMs: 50 });
+  assert.equal(db.available, false);
+  assert.ok(Date.now() - started < 1000);
+  await assert.rejects(db.get('art', 'x'), (e) => e.name === 'UnavailableError');
 });

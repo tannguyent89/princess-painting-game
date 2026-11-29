@@ -24,7 +24,7 @@ function fakeTimers() {
 }
 
 async function setup(dbOpts) {
-  const PG = loadPG(CORE, { Blob });
+  const PG = loadPG(CORE, { Blob, setTimeout, clearTimeout });
   const db = await PG.DB.open(PG.DB.memoryBackend(dbOpts));
   const clock = fakeTimers();
   const auto = new PG.Autosave(db, { delayMs: 1000, setTimer: clock.setTimer, clearTimer: clock.clearTimer, encodePaint: async () => null });

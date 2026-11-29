@@ -114,9 +114,36 @@
     return a.download;
   }
 
-  /** @returns {Promise<Blob>} PNG of a canvas */
-  function toPng(canvas) {
-    return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('PNG encoding failed'))), 'image/png'));
+  /** Synchronous PNG encode (toDataURL) turned into a Blob. */
+  function pngViaDataURL(canvas) {
+    const bin = atob(canvas.toDataURL('image/png').split(',')[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: 'image/png' });
+  }
+
+  /**
+   * @returns {Promise<Blob>} PNG of a canvas. Uses async toBlob, but falls back to toDataURL if
+   * toBlob never calls back (seen in headless/background browsers), so Save can't hang forever.
+   */
+  function toPng(canvas, timeoutMs = 4000) {
+    return new Promise((res, rej) => {
+      let done = false;
+      const finish = (fn) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        fn();
+      };
+      const timer = setTimeout(() => finish(() => {
+        try {
+          res(pngViaDataURL(canvas));
+        } catch (e) {
+          rej(e);
+        }
+      }), timeoutMs);
+      canvas.toBlob((b) => finish(() => (b ? res(b) : rej(new Error('PNG encoding failed')))), 'image/png');
+    });
   }
 
   /** @returns {Promise<Blob>} 240×360 PNG */
@@ -153,5 +180,5 @@
     };
   }
 
-  PG.Exporter = { compose, composeState, fileName, download, downloadState, thumbnail, entry };
+  PG.Exporter = { compose, composeState, fileName, download, downloadState, thumbnail, entry, toPng };
 })(typeof window !== 'undefined' ? window : globalThis);

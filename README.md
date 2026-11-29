@@ -9,7 +9,11 @@ friends). They are not official artwork from any film or franchise.
 
 ## Run it
 
-- **Double-click `index.html`.** It works straight from disk with no server, install or internet needed.
+- **On iPad (recommended):** open the game's web address in Safari, tap **Share → Add to Home Screen**, then
+  always launch it from the new **Idol Hunters** icon. It runs full-screen and works offline after the first
+  visit. Pictures and progress stay on that iPad. Launching from the icon also keeps Safari from clearing them.
+- **Double-click `index.html`** on a computer. The game runs straight from disk, but browsers don't allow
+  saving for pages opened from disk, so My Gallery and autosave only work from the web address.
 - Or open **`dist/painting-game-single.html`**, a single self-contained file that is easy to share.
   Rebuild it any time with `node tools/build-single.js`.
 

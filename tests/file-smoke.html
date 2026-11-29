@@ -34,6 +34,7 @@
 (async () => {
   const out = [];
   try {
+    const step = (s) => { out.push(s); document.getElementById("summary").textContent = "running… " + out.join(" "); };
     out.push("protocol=" + location.protocol);
     out.push("characters=" + PG.Registry.all().length);
     const stage = new PG.Stage(document.getElementById("host"), {});
@@ -41,9 +42,13 @@
     await stage.inkReady;
     stage.applyTheme(PG.Colors.THEMES[1].map);
     const c = await PG.Exporter.compose(stage, 4 / 3);
-    out.push("png=" + (c.toDataURL("image/png").length > 10000));
+    step("png=" + (c.toDataURL("image/png").length > 10000));
+    step("entry…");
     const e = await PG.Exporter.entry(stage, PG.Registry.byId("seri"));
-    out.push("save=" + JSON.stringify(new PG.GalleryStore().save(e)));
+    const store = new PG.ArtStore(await PG.DB.openDefault());
+    step("db=" + store.available);
+    out.push("save=" + JSON.stringify(await store.save(e)));
+    out.push("sw=" + (location.protocol === "file:" ? "skipped-on-file" : "n/a"));
     document.getElementById("summary").textContent = "OK " + out.join(" ");
   } catch (err) {
     document.getElementById("summary").textContent = "ERROR " + err.message + " | " + out.join(" ");

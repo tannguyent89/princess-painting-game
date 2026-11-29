@@ -13,4 +13,31 @@
     assert.equal(await db.delete('art', 'test-blob'), true);
     assert.equal(await db.get('art', 'test-blob'), undefined);
   });
+
+  test('service worker registers and caches the app', async () => {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:1300px;height:850px;border:0;position:absolute;left:0;top:0;';
+    document.getElementById('fixtures').appendChild(frame);
+    await new Promise((res) => { frame.onload = res; frame.src = '../index.html'; });
+    const w = frame.contentWindow;
+    try {
+      const reg = await Promise.race([
+        w.navigator.serviceWorker.ready,
+        new Promise((_, rej) => setTimeout(() => rej(new Error('service worker never became ready')), 15000)),
+      ]);
+      assert.ok(reg.active, 'worker active');
+      let keys = [];
+      for (let i = 0; i < 50 && !keys.includes('idol-hunters-v2.1.0'); i++) {
+        keys = await caches.keys();
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.ok(keys.includes('idol-hunters-v2.1.0'), 'cache created: ' + keys.join(','));
+      const cache = await caches.open('idol-hunters-v2.1.0');
+      assert.ok(await cache.match(new URL('../js/core/db.js', location.href).href), 'app scripts precached');
+    } finally {
+      // never leave a cache-first worker controlling the dev/test pages
+      for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+      for (const k of await caches.keys()) if (k.startsWith('idol-hunters-')) await caches.delete(k);
+    }
+  });
 })();

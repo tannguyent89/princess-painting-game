@@ -116,15 +116,24 @@
 
   /**
    * Opens a DB over a backend. Never rejects: on failure the DB has available=false
-   * and its methods reject with UnavailableError.
+   * and its methods reject with UnavailableError. An open that never answers (Chrome on
+   * file:// pages) gives up after timeoutMs, so the game never waits forever for storage.
+   * @param {{timeoutMs?: number}} [opts]
    * @returns {Promise<{available: boolean, get, put, delete, all, clear}>}
    */
-  async function open(backend) {
+  async function open(backend, opts = {}) {
+    const timeoutMs = opts.timeoutMs !== undefined ? opts.timeoutMs : 3000;
     let available = true;
+    let timer;
     try {
-      await backend.open();
+      await Promise.race([
+        backend.open(),
+        new Promise((_, rej) => (timer = setTimeout(() => rej(named('UnavailableError', 'storage did not open')), timeoutMs))),
+      ]);
     } catch (e) {
       available = false;
+    } finally {
+      clearTimeout(timer);
     }
     const wrap = (method) => async (...args) => {
       if (!available) throw named('UnavailableError', 'storage unavailable');

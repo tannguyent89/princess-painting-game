@@ -1,0 +1,15 @@
+{
+  "name": "Idol Hunters Paint Studio",
+  "short_name": "Idol Hunters",
+  "description": "Color, decorate and transform original idol-hunter characters.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#ffe4f1",
+  "theme_color": "#8b5cf6",
+  "icons": [
+    { "src": "assets/icons/icon-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

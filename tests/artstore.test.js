@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('./helpers/assert');
 const { loadPG } = require('./helpers/load');
 
-const load = () => loadPG(['js/core/db.js', 'js/core/artstore.js'], { Blob });
+const load = () => loadPG(['js/core/db.js', 'js/core/artstore.js'], { Blob, setTimeout, clearTimeout });
 
 const entry = (n, paintSize = 400) => ({
   kind: 'color',

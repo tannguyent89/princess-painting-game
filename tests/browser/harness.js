@@ -36,6 +36,7 @@
     const list = document.getElementById('results');
     let failed = 0;
     for (const t of tests) {
+      window.scrollTo(0, 0); // fixtures sit at the page top; a restored scroll position would hide them
       const li = document.createElement('li');
       try {
         await t.fn();

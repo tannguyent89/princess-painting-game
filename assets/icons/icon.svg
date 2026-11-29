@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Idol Hunters app icon: an original emblem, a sparkle star with a small microphone -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff5fa2"/>
+      <stop offset="0.55" stop-color="#b26bff"/>
+      <stop offset="1" stop-color="#6d28d9"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="256" cy="220" r="210" fill="url(#glow)"/>
+  <path d="M256 70 L300 186 L424 192 L327 270 L360 390 L256 322 L152 390 L185 270 L88 192 L212 186 Z"
+        fill="#ffffff" stroke="#2a1f3d" stroke-width="14" stroke-linejoin="round"/>
+  <g stroke="#2a1f3d" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="226" y="196" width="60" height="92" rx="30" fill="#ff5fa2"/>
+    <path d="M206 262 C206 318 306 318 306 262" fill="none"/>
+    <path d="M256 304 L256 340" fill="none"/>
+    <path d="M232 342 L280 342" fill="none"/>
+  </g>
+  <path d="M236 226 L276 226 M236 248 L276 248" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/>
+  <g fill="#fde68a">
+    <path d="M412 84 L420 104 L440 112 L420 120 L412 140 L404 120 L384 112 L404 104 Z"/>
+    <path d="M98 384 L104 398 L118 404 L104 410 L98 424 L92 410 L78 404 L92 398 Z"/>
+    <circle cx="430" cy="410" r="10"/>
+  </g>
+</svg>
