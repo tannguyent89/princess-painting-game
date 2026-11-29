@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Art preview</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f6f0ff; margin: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; }
+  figure { margin: 0; background: #fff; border-radius: 12px; padding: 8px; box-shadow: 0 2px 8px #0002; }
+  figure svg { width: 300px; height: 450px; display: block; }
+  figcaption { text-align: center; font-weight: 600; }
+  .thumbs svg { width: 120px; height: 180px; }
+</style>
+</head>
+<body>
+<h1>Character art preview</h1>
+<label><input type="checkbox" id="color" checked> signature colors</label>
+<div class="row" id="big"></div>
+<h2>120px thumbnails</h2>
+<div class="row thumbs" id="small"></div>
+<script src="../../js/core/registry.js"></script>
+<script src="../../js/core/artkit.js"></script>
+<script src="../../js/core/colors.js"></script>
+<script src="../../assets/characters/luna.js"></script>
+<script src="../../assets/characters/seri.js"></script>
+<script src="../../assets/characters/kiki.js"></script>
+<script src="../../assets/characters/kai.js"></script>
+<script src="../../assets/characters/dex.js"></script>
+<script src="../../assets/characters/ren.js"></script>
+<script src="../../assets/characters/mina.js"></script>
+<script src="../../assets/characters/bo.js"></script>
+<script src="../../assets/characters/mochi.js"></script>
+<script src="../../assets/characters/boba.js"></script>
+<script>
+  // Preview only: renders each registered character, optionally with signature colors.
+  function render(def, colored, suffix) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 600 900');
+    svg.innerHTML = '<defs></defs>' + def.svg;
+    if (colored) {
+      svg.querySelectorAll('.r').forEach((el) => {
+        const f = def.signature[el.dataset.part];
+        if (!f) return;
+        if (typeof f === 'string') el.style.fill = f;
+        else {
+          const id = 'pg-' + suffix + el.id;
+          svg.querySelector('defs').insertAdjacentHTML('beforeend',
+            `<linearGradient id="${id}" gradientTransform="rotate(${f.angle - 90} .5 .5)"><stop offset="0" stop-color="${f.from}"/><stop offset="1" stop-color="${f.to}"/></linearGradient>`);
+          el.style.fill = `url(#${id})`;
+        }
+      });
+    }
+    return svg;
+  }
+  function draw() {
+    const colored = document.getElementById('color').checked;
+    for (const [elId, suffix] of [['big', 'b'], ['small', 's']]) {
+      const host = document.getElementById(elId);
+      host.innerHTML = '';
+      PG.Registry.all().forEach((def) => {
+        const fig = document.createElement('figure');
+        fig.appendChild(render(def, colored, suffix));
+        fig.insertAdjacentHTML('beforeend', `<figcaption>${def.name}</figcaption>`);
+        host.appendChild(fig);
+      });
+    }
+  }
+  document.getElementById('color').onchange = draw;
+  draw();
+</script>
+</body>
+</html>

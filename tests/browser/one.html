@@ -1,0 +1,11 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff}svg{width:100vw;height:100vh}</style></head><body>
+<script src="../../js/core/registry.js"></script><script src="../../js/core/artkit.js"></script>
+<script>
+// Renders one character (uncolored line art) full-window: one.html?c=luna&vb=150,40,300,300
+const q = new URLSearchParams(location.search);
+document.write('<script src="../../assets/characters/' + q.get('c') + '.js"><\/script>');
+</script>
+<script>
+const def = PG.Registry.byId(q.get('c'));
+document.body.insertAdjacentHTML('beforeend', '<svg viewBox="' + (q.get('vb') || '0 0 600 900').replace(/,/g, ' ') + '">' + def.svg + '</svg>');
+</script></body></html>
