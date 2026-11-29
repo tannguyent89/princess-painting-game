@@ -10,7 +10,7 @@ const charFiles = fs.readdirSync(path.join(ROOT, 'assets/characters')).filter((f
 const PG = loadPG(core.concat(charFiles));
 const all = PG.Registry.all();
 
-const EXPECTED = ['luna', 'seri'];
+const EXPECTED = ['luna', 'seri', 'kiki', 'kai', 'dex'];
 
 /** Returns null when tags are balanced, else a description of the first problem. */
 function tagProblem(svg) {
