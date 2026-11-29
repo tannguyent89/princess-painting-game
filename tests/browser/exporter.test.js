@@ -20,7 +20,7 @@
     const ctx = stage.layers().paint.getContext('2d');
     ctx.fillStyle = '#0000ff';
     ctx.fillRect(60, 1200, 120, 30); // viewBox (40..120, 800..820): empty area left of the boots
-    stage.history.push(PG.State.withPaint(stage.snapshot(), ctx.getImageData(0, 0, 900, 1350)));
+    stage.history.push(PG.State.withPaint(stage.snapshot(), PG.Paint.full(900, 1350, ctx.getImageData(0, 0, 900, 1350).data)));
   }
 
   const px = (canvas, x, y) => Array.from(canvas.getContext('2d').getImageData(x, y, 1, 1).data);
@@ -76,5 +76,17 @@
     assert.equal(fresh.snapshot().fills['luna-hair-back'], '#00ff00');
     const p = px(fresh.layers().paint, 100, 1210);
     assert.ok(p[2] > 200 && p[3] > 200, 'paint restored: ' + p);
+  });
+
+  test('composeState renders a saved entry without touching the live stage', async () => {
+    const stage = makeStage();
+    stage.applyTheme({ bottom: '#00ff00' });
+    const before = stage.history.stack.length;
+    const c = await PG.Exporter.composeState(luna(), { fills: { 'luna-bottom-skirt': '#ff0000' }, background: 'white', paint: null }, 4 / 3);
+    assert.equal(c.width, 1200);
+    const skirt = px(c, 300 * 2, 560 * 2);
+    assert.ok(skirt[0] > 200 && skirt[1] < 60, 'saved red skirt: ' + skirt);
+    assert.equal(stage.history.stack.length, before, 'no history change');
+    assert.equal(stage.snapshot().fills['luna-bottom-skirt'], '#00ff00', 'live work kept');
   });
 })();

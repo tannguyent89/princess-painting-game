@@ -31,14 +31,22 @@
     const ctx = canvas.getContext('2d');
     const layers = stage.layers();
 
+    // capture everything synchronously: the user may switch character while we await
+    const def = stage.def;
+    const background = stage.snapshot().background;
+    const svg = layers.fillSvg.cloneNode(true);
+    const paintCopy = document.createElement('canvas');
+    paintCopy.width = w;
+    paintCopy.height = h;
+    paintCopy.getContext('2d').drawImage(layers.paint, 0, 0);
+
     // 1. background (same renderer as the stage, drawn at export resolution)
     ctx.save();
     ctx.scale(W / w, H / h);
-    PG.Backgrounds.draw(ctx, stage.snapshot().background, w, h);
+    PG.Backgrounds.draw(ctx, background, w, h);
     ctx.restore();
 
     // 2. colored character: serialize the live fill layer (inline fills + gradient defs)
-    const svg = layers.fillSvg.cloneNode(true);
     svg.setAttribute('width', W);
     svg.setAttribute('height', H);
     svg.removeAttribute('style');
@@ -47,10 +55,10 @@
     ctx.drawImage(charImg, 0, 0, W, H);
 
     // 3. freehand paint
-    ctx.drawImage(layers.paint, 0, 0, W, H);
+    ctx.drawImage(paintCopy, 0, 0, W, H);
 
     // 4. ink re-rasterized at export size so outlines stay sharp
-    const ink = await PG.Stage.rasterizeInk(stage.def, W);
+    const ink = await PG.Stage.rasterizeInk(def, W);
     const inkCanvas = document.createElement('canvas');
     inkCanvas.width = W;
     inkCanvas.height = H;
@@ -66,11 +74,33 @@
   }
 
   /**
+   * Renders saved state (a My Gallery entry) on a hidden stage, leaving the live stage untouched.
+   * @param {object} def CharacterDef
+   * @param {{fills: object, background: string, paint: string|null}} state
+   * @returns {Promise<HTMLCanvasElement>}
+   */
+  async function composeState(def, state, scale = 1) {
+    const host = document.createElement('div');
+    const hidden = new PG.Stage(host, {});
+    hidden.load(def);
+    await hidden.restore(state);
+    return compose(hidden, scale);
+  }
+
+  /**
    * Downloads the artwork as a 1200×1800 PNG.
    * @returns {Promise<string>} the file name
    */
   async function download(stage, def) {
-    const canvas = await compose(stage, 4 / 3);
+    return downloadCanvas(await compose(stage, 4 / 3), def);
+  }
+
+  /** Downloads a saved entry's artwork without changing the live stage. */
+  async function downloadState(def, state) {
+    return downloadCanvas(await composeState(def, state, 4 / 3), def);
+  }
+
+  async function downloadCanvas(canvas, def) {
     const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -95,13 +125,14 @@
    */
   async function entry(stage, def) {
     const snap = stage.snapshot();
+    const paint = snap.paint ? stage.layers().paint.toDataURL('image/png') : null; // before any await
     return {
       characterId: def.id,
       characterName: def.name,
       thumb: await thumbnail(stage),
-      state: { fills: { ...snap.fills }, background: snap.background, paint: snap.paint ? stage.layers().paint.toDataURL('image/png') : null },
+      state: { fills: { ...snap.fills }, background: snap.background, paint },
     };
   }
 
-  PG.Exporter = { compose, fileName, download, thumbnail, entry };
+  PG.Exporter = { compose, composeState, fileName, download, downloadState, thumbnail, entry };
 })(typeof window !== 'undefined' ? window : globalThis);

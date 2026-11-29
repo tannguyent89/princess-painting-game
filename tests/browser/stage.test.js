@@ -298,4 +298,31 @@
       assert.ok(n > 50, tool + ' painted ' + n);
     }
   });
+
+  test('stroke snapshots store only the changed area', () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    stage.setSize(8);
+    const r = stage.layers().paint.getBoundingClientRect();
+    drag(stage, [{ x: r.left + 100, y: r.top + 300 }, { x: r.left + 120, y: r.top + 305 }]);
+    assert.ok(PG.Paint.bytes(stage.snapshot().paint) < 400000, 'stored ' + PG.Paint.bytes(stage.snapshot().paint) + ' bytes');
+    stage.undo();
+    stage.redo();
+    assert.ok(alphaAt(stage, r.left + 110, r.top + 302) > 0, 'redo restores stroke');
+  });
+
+  test('restore finishing after a character switch stays on its own character', async () => {
+    const { stage } = makeStage();
+    const c = document.createElement('canvas');
+    c.width = 900;
+    c.height = 1350;
+    c.getContext('2d').fillRect(0, 0, 40, 40);
+    const p = stage.restore({ fills: { 'luna-top-corset': '#abcdef' }, background: 'stars', paint: c.toDataURL() });
+    stage.load(mochi());
+    await p;
+    assert.deepEqual(stage.snapshot().fills, {}, 'mochi untouched');
+    assert.equal(stage.layers().paint.getContext('2d').getImageData(10, 10, 1, 1).data[3], 0, 'mochi canvas untouched');
+    stage.load(luna());
+    assert.equal(stage.snapshot().fills['luna-top-corset'], '#abcdef', 'luna got the restore');
+  });
 })();

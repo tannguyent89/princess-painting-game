@@ -44,7 +44,7 @@
     /**
      * Saves an artwork. On quota errors retries once without the paint layer.
      * @param {{characterId, characterName, thumb, state: {fills, background, paint}}} entry
-     * @returns {{ok: true, id: string} | {ok: false, error: 'quota'|'unavailable'}}
+     * @returns {{ok: true, id: string, paintDropped?: true} | {ok: false, error: 'quota'|'unavailable'}}
      */
     save(entry) {
       if (!this.storage) return { ok: false, error: 'unavailable' };
@@ -59,7 +59,7 @@
       }
       try {
         attempt({ ...full, state: { ...full.state, paint: null } });
-        return { ok: true, id };
+        return { ok: true, id, paintDropped: true };
       } catch (e) {
         return { ok: false, error: isQuota(e) ? 'quota' : 'unavailable' };
       }
@@ -82,6 +82,7 @@
   GalleryStore.MESSAGES = {
     quota: 'Gallery is full — delete an old artwork',
     unavailable: 'Saving is unavailable in this browser',
+    paintDropped: 'Saved without brush strokes — the gallery is nearly full',
   };
   GalleryStore.safeLocalStorage = safeLocalStorage;
 

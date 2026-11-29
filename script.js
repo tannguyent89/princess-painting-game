@@ -157,6 +157,10 @@
   function select(id) {
     const def = PG.Registry.byId(id);
     if (!def) return;
+    if (app.challenge && app.challenge.characterId !== id) {
+      endChallenge();
+      PG.Panels.toast('Challenge ended — you switched characters', 'info');
+    }
     app.characterId = id;
     stage.load(def);
     $('#char-name').textContent = def.name;
@@ -240,7 +244,8 @@
     const def = PG.Registry.byId(app.characterId);
     try {
       const res = galleryStore.save(await PG.Exporter.entry(stage, def));
-      if (res.ok) {
+      if (res.ok && res.paintDropped) PG.Panels.toast(PG.GalleryStore.MESSAGES.paintDropped, 'error');
+      else if (res.ok) {
         PG.Panels.toast('Saved to My Gallery ✦', 'success');
         PG.Sound.play('success');
       } else PG.Panels.toast(PG.GalleryStore.MESSAGES[res.error], 'error');
@@ -266,6 +271,18 @@
     await stage.restore(entry.state);
   }
 
+  /** Downloads a saved artwork without touching the canvas the player is working on. */
+  async function downloadEntry(entry) {
+    const def = PG.Registry.byId(entry.characterId);
+    if (!def) return PG.Panels.toast('This character is no longer available', 'error');
+    try {
+      const name = await PG.Exporter.downloadState(def, entry.state);
+      PG.Panels.toast('Downloaded ' + name, 'success');
+    } catch (err) {
+      PG.Panels.toast('Could not create the PNG', 'error');
+    }
+  }
+
   function showGallery() {
     const h = PG.Panels.h;
     const grid = h('div', { class: 'saved-grid' });
@@ -284,7 +301,7 @@
         h('figcaption', {}, h('strong', {}, e.characterName), h('small', {}, new Date(e.createdAt).toLocaleString())),
         h('div', { class: 'saved-actions' },
           h('button', { class: 'btn small primary', onclick: async () => { m.close(); await openEntry(e); PG.Panels.toast('Opened ' + e.characterName, 'success'); } }, 'Open'),
-          h('button', { class: 'btn small', onclick: async () => { m.close(); await openEntry(e); await downloadArtwork(); } }, 'Download'),
+          h('button', { class: 'btn small', onclick: () => downloadEntry(e) }, 'Download'),
           h('button', { class: 'btn small', 'aria-label': 'Delete', onclick: () => { galleryStore.remove(e.id); render(); PG.Sound.play('click'); } }, '🗑')))));
     };
     render();
@@ -348,7 +365,9 @@
   function finishChallenge() {
     const c = app.challenge;
     if (!c) return;
-    const completion = PG.State.completion(stage.snapshot(), stage.regions);
+    // score the challenge character, whatever is on screen
+    const def = PG.Registry.byId(c.characterId);
+    const completion = PG.State.completion(stage.sessions.get(def.id).history.current(), PG.Registry.regions(def));
     const result = PG.Challenge.score({ completion, offPaletteUses: PG.Challenge.offPalette(stage.usedColors, c.palette) });
     endChallenge();
     const h = PG.Panels.h;

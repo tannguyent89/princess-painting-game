@@ -129,6 +129,25 @@
     assert.ok(hit && hit.closest('#left-panel'), 'drawer is on top, got ' + (hit && hit.className));
   });
 
+  test('switching character ends a running challenge', async () => {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:1300px;height:850px;border:0;position:absolute;left:0;top:0;';
+    document.getElementById('fixtures').appendChild(frame);
+    await new Promise((res) => { frame.onload = res; frame.src = '../index.html'; });
+    const w = frame.contentWindow;
+    await new Promise((r) => setTimeout(r, 50));
+    w.PGApp.actions.challenge();
+    const id = w.PGApp.app.challenge.characterId;
+    assert.ok(!w.document.getElementById('challenge-bar').hidden);
+    w.PGApp.select(w.PG.Registry.neighbor(id, 1).id);
+    assert.equal(w.PGApp.app.challenge, null, 'challenge ended');
+    assert.ok(w.document.getElementById('challenge-bar').hidden, 'bar hidden');
+    w.PGApp.actions.challenge();
+    w.PGApp.select(w.PGApp.app.challenge.characterId);
+    assert.ok(w.PGApp.app.challenge, 're-selecting the challenge character keeps it');
+    w.PGApp.actions['exit-challenge']();
+  });
+
   test('every button in index.html does something', async () => {
     const frame = document.createElement('iframe');
     frame.style.cssText = 'width:1300px;height:850px;border:0;position:absolute;left:0;top:0;';

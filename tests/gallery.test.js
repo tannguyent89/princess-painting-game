@@ -44,6 +44,9 @@ test('quota: retries without paint, then reports quota', () => {
   const r = g.save(entry(1));
   assert.equal(r.ok, true);
   assert.equal(g.get(r.id).state.paint, null);
+  assert.equal(r.paintDropped, true);
+  assert.equal(new PG.GalleryStore(memStorage()).save(entry(2)).paintDropped, undefined);
+  assert.ok(PG.GalleryStore.MESSAGES.paintDropped.includes('without brush strokes'));
   const tiny = new PG.GalleryStore(memStorage(10));
   assert.deepEqual(tiny.save(entry(1)), { ok: false, error: 'quota' });
 });

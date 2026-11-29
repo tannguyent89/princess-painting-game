@@ -73,9 +73,9 @@ See [`assets/characters/README.md`](assets/characters/README.md). Copy a charact
 ## Tests
 
 ```bash
-node --test "tests/*.test.js"   # 58 unit tests: core logic, all character art, single-file build
+node --test "tests/*.test.js"   # 62 unit tests: core logic, all character art, single-file build
 ```
 
 Browser tests (stage, panels, exporter, every button, phone layout): serve the folder with any static server
-(for example `npx serve .`) and open `tests/browser.html`. The heading shows `PASS 32` when everything passes.
+(for example `npx serve .`) and open `tests/browser.html`. The heading shows `PASS 36` when everything passes.
 `tests/file-smoke.html` can be opened straight from disk to confirm the game works on `file://`.

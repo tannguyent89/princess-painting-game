@@ -159,8 +159,12 @@
           el.style.fill = 'url(#g-' + el.id + ')';
         }
       });
-      if (snap.paint) this.paintCtx.putImageData(snap.paint, 0, 0);
-      else this.paintCtx.clearRect(0, 0, SIZE.w, SIZE.h);
+      if (!snap.paint) this.paintCtx.clearRect(0, 0, SIZE.w, SIZE.h);
+      else {
+        const img = this.paintCtx.createImageData(SIZE.w, SIZE.h);
+        PG.Paint.render(snap.paint, img.data, SIZE.w, SIZE.h);
+        this.paintCtx.putImageData(img, 0, 0);
+      }
       PG.Backgrounds.draw(this.bg.getContext('2d'), snap.background, SIZE.w, SIZE.h);
     }
 
@@ -199,7 +203,8 @@
       e.preventDefault();
       if (this.tool === 'fill') return this._bucket(e.clientX, e.clientY);
       this._endStroke(true);
-      this.stroking = { id: e.pointerId, points: [this._point(e)], hue: Math.floor(Math.random() * 360), state: {} };
+      const p0 = this._point(e);
+      this.stroking = { id: e.pointerId, points: [p0], hue: Math.floor(Math.random() * 360), state: {}, box: { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y } };
       try {
         this.inner.setPointerCapture(e.pointerId);
       } catch (err) {
@@ -212,7 +217,13 @@
       if (!this.stroking || e.pointerId !== this.stroking.id) return;
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
       (evs.length ? evs : [e]).forEach((ev) => {
-        this.stroking.points.push(this._point(ev));
+        const p = this._point(ev);
+        const b = this.stroking.box;
+        b.x0 = Math.min(b.x0, p.x);
+        b.y0 = Math.min(b.y0, p.y);
+        b.x1 = Math.max(b.x1, p.x);
+        b.y1 = Math.max(b.y1, p.y);
+        this.stroking.points.push(p);
         this._drawSegment();
       });
     }
@@ -231,11 +242,19 @@
     /** Ends the current stroke; when commit is true it becomes one history entry. */
     _endStroke(commit) {
       if (!this.stroking) return;
+      const box = this.stroking.box;
       this.stroking = null;
       if (!commit || !this.def) return;
       if (this.tool === 'rainbow') this.usedColors.add('rainbow');
       else if (this.tool !== 'eraser') this._noteColor(this.color);
-      const snap = PG.State.withPaint(this.snapshot(), this.paintCtx.getImageData(0, 0, SIZE.w, SIZE.h));
+      // store only the area the stroke touched (brush radius + glow + sparkle spread)
+      const m = Math.ceil(this.size * SCALE * 1.6) + 4;
+      const x = Math.max(0, Math.floor(box.x0 - m));
+      const y = Math.max(0, Math.floor(box.y0 - m));
+      const rect = { x, y, w: Math.max(1, Math.min(SIZE.w, Math.ceil(box.x1 + m)) - x), h: Math.max(1, Math.min(SIZE.h, Math.ceil(box.y1 + m)) - y) };
+      const prev = this.snapshot();
+      const paint = PG.Paint.next(prev.paint, SIZE.w, SIZE.h, rect, (r) => this.paintCtx.getImageData(r.x, r.y, r.w, r.h).data);
+      const snap = PG.State.withPaint(prev, paint);
       this.history.push(snap);
       this._emit();
       this.onAction(this.tool === 'eraser' ? 'erase' : 'stroke');
@@ -345,6 +364,7 @@
      * @returns {Promise<void>}
      */
     async restore(state) {
+      const id = this.def.id; // the character this restore belongs to, even if the user switches meanwhile
       let paint = null;
       if (state.paint) {
         const img = new Image();
@@ -358,9 +378,11 @@
         c.height = SIZE.h;
         const cx = c.getContext('2d');
         cx.drawImage(img, 0, 0, SIZE.w, SIZE.h);
-        paint = cx.getImageData(0, 0, SIZE.w, SIZE.h);
+        paint = PG.Paint.full(SIZE.w, SIZE.h, cx.getImageData(0, 0, SIZE.w, SIZE.h).data);
       }
-      this._commit({ fills: { ...(state.fills || {}) }, background: state.background || 'white', paint }, 'fill');
+      const snap = { fills: { ...(state.fills || {}) }, background: state.background || 'white', paint };
+      if (this.def && this.def.id === id) this._commit(snap, 'fill');
+      else this.sessions.get(id).history.push(snap);
     }
 
     /** @returns {{bg: HTMLCanvasElement, fillSvg: SVGSVGElement, paint: HTMLCanvasElement, ink: HTMLCanvasElement}} */
