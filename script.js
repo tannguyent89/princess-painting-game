@@ -321,7 +321,6 @@
     closeHome();
     select(c.characterId);
     stage.resetCharacter();
-    stage.usedColors.clear();
     app.challenge = Object.assign(c, { endsAt: Date.now() + c.durationSec * 1000, timer: null });
     if (typeof app.color !== 'string' || !c.palette.includes(app.color)) {
       app.color = c.palette[0];
@@ -368,7 +367,7 @@
     // score the challenge character, whatever is on screen
     const def = PG.Registry.byId(c.characterId);
     const completion = PG.State.completion(stage.sessions.get(def.id).history.current(), PG.Registry.regions(def));
-    const result = PG.Challenge.score({ completion, offPaletteUses: PG.Challenge.offPalette(stage.usedColors, c.palette) });
+    const result = PG.Challenge.score({ completion, offPaletteUses: PG.Challenge.offPalette(PG.State.usedColors(stage.sessions.get(def.id).history.current()), c.palette) });
     endChallenge();
     const h = PG.Panels.h;
     const body = h('div', { class: 'result' },

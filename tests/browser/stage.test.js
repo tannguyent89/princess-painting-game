@@ -262,7 +262,7 @@
     const { stage } = makeStage(mochi());
     stage.randomize(PG.Geometry.mulberry32(3));
     assert.equal(PG.State.completion(stage.snapshot(), PG.Registry.regions(mochi())), 100);
-    assert.ok(stage.usedColors.size > 0);
+    assert.ok(PG.State.usedColors(stage.snapshot()).length > 0);
   });
 
   test('restore loads fills, background and paint', async () => {
@@ -324,5 +324,81 @@
     assert.equal(stage.layers().paint.getContext('2d').getImageData(10, 10, 1, 1).data[3], 0, 'mochi canvas untouched');
     stage.load(luna());
     assert.equal(stage.snapshot().fills['luna-top-corset'], '#abcdef', 'luna got the restore');
+  });
+
+  function fireId(type, x, y, id, target) {
+    const t = target || document.elementFromPoint(x, y);
+    t.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: id, bubbles: true, isPrimary: id === 7, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerType: 'touch' }));
+  }
+
+  test('redo during a stroke ends the stroke first', () => {
+    const { stage } = makeStage();
+    stage.setTool('fill');
+    stage.setColor('#ff0000');
+    const p = pointIn(stage, 'luna-top-corset');
+    fire('pointerdown', p.x, p.y);
+    fire('pointerup', p.x, p.y);
+    stage.undo();
+    stage.setTool('brush');
+    const r = stage.layers().paint.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    fire('pointerdown', r.left + 40, r.top + 500);
+    fire('pointermove', r.left + 80, r.top + 500, inner);
+    stage.redo();
+    fire('pointermove', r.left + 200, r.top + 520, inner);
+    fire('pointerup', r.left + 200, r.top + 520, inner);
+    assert.equal(alphaAt(stage, r.left + 150, r.top + 510), 0, 'no marks after redo');
+    assert.ok(alphaAt(stage, r.left + 60, r.top + 500) > 0, 'stroke kept');
+  });
+
+  test('second finger within 150ms discards the first stroke', () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    stage.setSize(20);
+    const r = stage.layers().paint.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    fireId('pointerdown', r.left + 100, r.top + 300, 7);
+    fireId('pointermove', r.left + 160, r.top + 300, 7, inner);
+    fireId('pointerdown', r.left + 250, r.top + 300, 8);
+    assert.equal(stage.gesture, true);
+    assert.equal(stage.canUndo(), false);
+    assert.equal(alphaAt(stage, r.left + 130, r.top + 300), 0, 'marks discarded');
+    fireId('pointermove', r.left + 220, r.top + 340, 7, inner);
+    fireId('pointermove', r.left + 280, r.top + 340, 8, inner);
+    assert.equal(alphaAt(stage, r.left + 220, r.top + 340), 0, 'no new marks');
+    fireId('pointerup', r.left + 220, r.top + 340, 7, inner);
+    fireId('pointerup', r.left + 280, r.top + 340, 8, inner);
+    assert.equal(stage.gesture, false);
+    assert.equal(stage.canUndo(), false);
+  });
+
+  test('second finger after 150ms keeps the stroke as one entry', async () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    stage.setSize(20);
+    const r = stage.layers().paint.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    fireId('pointerdown', r.left + 100, r.top + 300, 7);
+    fireId('pointermove', r.left + 160, r.top + 300, 7, inner);
+    await new Promise((res) => setTimeout(res, 200));
+    fireId('pointerdown', r.left + 250, r.top + 380, 8);
+    fireId('pointermove', r.left + 300, r.top + 380, 8, inner);
+    fireId('pointerup', r.left + 160, r.top + 300, 7, inner);
+    fireId('pointerup', r.left + 300, r.top + 380, 8, inner);
+    assert.ok(alphaAt(stage, r.left + 130, r.top + 300) > 0, 'stroke kept');
+    assert.equal(alphaAt(stage, r.left + 280, r.top + 380), 0, 'second finger never paints');
+    stage.undo();
+    assert.equal(stage.canUndo(), false, 'one entry');
+  });
+
+  test('undone strokes no longer count as used colors', () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    stage.setColor('#123456');
+    const r = stage.layers().paint.getBoundingClientRect();
+    drag(stage, [{ x: r.left + 100, y: r.top + 300 }, { x: r.left + 150, y: r.top + 300 }]);
+    assert.ok(PG.State.usedColors(stage.snapshot()).includes('#123456'));
+    stage.undo();
+    assert.ok(!PG.State.usedColors(stage.snapshot()).includes('#123456'));
   });
 })();

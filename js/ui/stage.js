@@ -36,7 +36,8 @@
       this.size = 12;
       this.neon = false;
       this.zoom = 1;
-      this.usedColors = new Set();
+      this.pointers = new Set(); // pointer ids currently down on the stage
+      this.gesture = false; // true while two or more fingers are down: nothing paints
       this.def = null;
       this.stroking = null;
 
@@ -175,14 +176,6 @@
       if (action) this.onAction(action);
     }
 
-    _noteColor(fill) {
-      if (typeof fill === 'string') this.usedColors.add(fill.toLowerCase());
-      else if (fill) {
-        this.usedColors.add(fill.from.toLowerCase());
-        this.usedColors.add(fill.to.toLowerCase());
-      }
-    }
-
     // —— pointer input ——
 
     _bindPointer() {
@@ -191,6 +184,8 @@
       el.addEventListener('pointermove', (e) => this._move(e));
       ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => el.addEventListener(t, (e) => {
         if (this.stroking && e.pointerId === this.stroking.id) this._endStroke(true);
+        this.pointers.delete(e.pointerId);
+        if (!this.pointers.size) this.gesture = false;
       }));
     }
 
@@ -201,10 +196,22 @@
     _down(e) {
       if (!this.def || (e.button !== undefined && e.button > 0)) return;
       e.preventDefault();
+      this.pointers.add(e.pointerId);
+      // A second finger never paints. Within 150 ms it means the first touch was the start of a
+      // pinch, so its marks are thrown away; later, the stroke so far is kept as one step.
+      if (this.pointers.size > 1 || this.gesture) {
+        if (this.stroking && this.stroking.id !== e.pointerId) {
+          const early = performance.now() - this.stroking.startedAt <= 150;
+          this._endStroke(!early);
+          if (early) this._apply(this.snapshot());
+        }
+        this.gesture = true;
+        return;
+      }
       if (this.tool === 'fill') return this._bucket(e.clientX, e.clientY);
       this._endStroke(true);
       const p0 = this._point(e);
-      this.stroking = { id: e.pointerId, points: [p0], hue: Math.floor(Math.random() * 360), state: {}, box: { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y } };
+      this.stroking = { id: e.pointerId, startedAt: performance.now(), points: [p0], hue: Math.floor(Math.random() * 360), state: {}, box: { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y } };
       try {
         this.inner.setPointerCapture(e.pointerId);
       } catch (err) {
@@ -245,8 +252,6 @@
       const box = this.stroking.box;
       this.stroking = null;
       if (!commit || !this.def) return;
-      if (this.tool === 'rainbow') this.usedColors.add('rainbow');
-      else if (this.tool !== 'eraser') this._noteColor(this.color);
       // store only the area the stroke touched (brush radius + glow + sparkle spread)
       const m = Math.ceil(this.size * SCALE * 1.6) + 4;
       const x = Math.max(0, Math.floor(box.x0 - m));
@@ -254,7 +259,9 @@
       const rect = { x, y, w: Math.max(1, Math.min(SIZE.w, Math.ceil(box.x1 + m)) - x), h: Math.max(1, Math.min(SIZE.h, Math.ceil(box.y1 + m)) - y) };
       const prev = this.snapshot();
       const paint = PG.Paint.next(prev.paint, SIZE.w, SIZE.h, rect, (r) => this.paintCtx.getImageData(r.x, r.y, r.w, r.h).data);
-      const snap = PG.State.withPaint(prev, paint);
+      const c = this.color;
+      const colorKey = this.tool === 'rainbow' ? 'rainbow' : typeof c === 'string' ? c : [c.from, c.to];
+      const snap = this.tool === 'eraser' ? PG.State.withPaint(prev, paint) : PG.State.withStroke(prev, paint, colorKey);
       this.history.push(snap);
       this._emit();
       this.onAction(this.tool === 'eraser' ? 'erase' : 'stroke');
@@ -264,7 +271,6 @@
     _bucket(clientX, clientY) {
       const hit = document.elementsFromPoint(clientX, clientY).find((n) => n.classList && n.classList.contains('r') && this.fillSvg.contains(n));
       const snap = this.snapshot();
-      this._noteColor(this.color);
       if (hit) this._commit(PG.State.withFill(snap, hit.id, this.color), 'fill');
       else {
         const hex = typeof this.color === 'string' ? this.color : this.color.from;
@@ -313,6 +319,7 @@
     }
     redo() {
       if (!this.def) return;
+      this._endStroke(true);
       const s = this.history.redo();
       if (s) {
         this._apply(s);
@@ -331,16 +338,26 @@
     /** @param {Object<string,*>} themeMap part → Fill */
     applyTheme(themeMap) {
       if (!this.def) return;
-      Object.values(themeMap).forEach((f) => this._noteColor(f));
       this._commit(PG.State.withTheme(this.snapshot(), this.regions, themeMap), 'fill');
     }
     /** Random palette color for every region. */
     randomize(rng = Math.random) {
       if (!this.def) return;
       const snap = PG.State.randomize(this.snapshot(), this.regions, rng, (r) => PG.Colors.randomColor(r));
-      Object.values(snap.fills).forEach((f) => this._noteColor(f));
       this._commit(snap, 'fill');
     }
+    /**
+     * Replaces a character's history with one snapshot (used when restoring autosave).
+     * Shows it right away if that character is on screen.
+     */
+    seed(characterId, snap) {
+      this.sessions.get(characterId).history.reset(snap);
+      if (this.def && this.def.id === characterId) {
+        this._apply(snap);
+        this._emit();
+      }
+    }
+
     /** @param {string} bg Backgrounds id or "solid:#rrggbb" */
     setBackground(bg) {
       if (this.def) this._commit(PG.State.withBackground(this.snapshot(), bg), 'click');

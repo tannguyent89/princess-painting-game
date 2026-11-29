@@ -52,3 +52,18 @@ test('SessionStore keeps per-character state', () => {
   store.clear('a');
   assert.equal(store.get('a').history.canUndo(), false);
 });
+
+test('withStroke records stroke colors and clearing paint resets them', () => {
+  const { State } = load();
+  const s1 = State.withStroke(State.empty(), { fake: 1 }, '#AA0000');
+  assert.deepEqual(s1.strokeColors, ['#aa0000']);
+  assert.equal(State.withStroke(s1, { fake: 2 }, '#aa0000').strokeColors.length, 1);
+  assert.deepEqual(State.withPaint(s1, null).strokeColors, []);
+  assert.deepEqual(State.empty().strokeColors, []);
+});
+
+test('usedColors merges fills, gradients and visible strokes', () => {
+  const { State } = load();
+  const snap = { ...State.empty(), fills: { a: '#FF0000', b: { type: 'gradient', from: '#00FF00', to: '#0000FF', angle: 90 } }, strokeColors: ['rainbow'] };
+  assert.deepEqual(State.usedColors(snap).slice().sort(), ['#0000ff', '#00ff00', '#ff0000', 'rainbow']);
+});

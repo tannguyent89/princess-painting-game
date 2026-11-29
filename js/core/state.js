@@ -1,6 +1,7 @@
 /**
  * state.js — Pure functions over Snapshot objects, plus per-character sessions.
- * Snapshot = { fills: {regionId: Fill}, paint: ImageData|null, background: string }
+ * Snapshot = { fills: {regionId: Fill}, paint: PaintRef|null, background: string, strokeColors: string[] }
+ * strokeColors lists the colors of strokes currently visible in the paint layer (lowercase hex or 'rainbow').
  */
 (function (root) {
   'use strict';
@@ -8,7 +9,7 @@
 
   /** @returns {object} a blank snapshot */
   function empty() {
-    return { fills: {}, paint: null, background: 'white' };
+    return { fills: {}, paint: null, background: 'white', strokeColors: [] };
   }
 
   /** @returns {object} copy of snap with one region filled */
@@ -32,8 +33,32 @@
     return { ...snap, background };
   }
 
+  /** Sets the paint layer; clearing it (null) also forgets the stroke colors. */
   function withPaint(snap, paint) {
-    return { ...snap, paint };
+    return paint ? { ...snap, paint } : { ...snap, paint: null, strokeColors: [] };
+  }
+
+  /**
+   * Records a finished stroke: new paint plus the stroke's color(s).
+   * @param {string|string[]} color hex or 'rainbow' (a gradient stroke passes both ends)
+   */
+  function withStroke(snap, paint, color) {
+    const add = [].concat(color).map((c) => String(c).toLowerCase());
+    const strokeColors = [...new Set((snap.strokeColors || []).concat(add))];
+    return { ...snap, paint, strokeColors };
+  }
+
+  /** @returns {string[]} every color visible in the picture: fills (gradient ends) and strokes */
+  function usedColors(snap) {
+    const out = new Set(snap.strokeColors || []);
+    for (const f of Object.values(snap.fills)) {
+      if (typeof f === 'string') out.add(f.toLowerCase());
+      else if (f && f.type === 'gradient') {
+        out.add(f.from.toLowerCase());
+        out.add(f.to.toLowerCase());
+      }
+    }
+    return [...out];
   }
 
   /** @returns {number} integer 0–100: share of regions that have a fill */
@@ -53,7 +78,7 @@
     return { ...snap, fills };
   }
 
-  PG.State = { empty, withFill, withTheme, withBackground, withPaint, completion, randomize };
+  PG.State = { empty, withFill, withTheme, withBackground, withPaint, withStroke, usedColors, completion, randomize };
 
   /** Keeps an independent undo history per character for the session. */
   class SessionStore {
