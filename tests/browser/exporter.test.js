@@ -65,14 +65,17 @@
     stage.applyTheme({ hair: '#00ff00' });
     paintStroke(stage);
     const entry = await PG.Exporter.entry(stage, luna());
-    assert.ok(entry.thumb.startsWith('data:image/png'));
+    assert.ok(entry.thumb instanceof Blob && entry.thumb.type === 'image/png', 'thumb is a PNG Blob');
+    assert.ok(entry.png instanceof Blob && entry.png.size > entry.thumb.size, 'full png Blob');
+    assert.ok(entry.state.paint instanceof Blob, 'paint Blob');
+    assert.equal(entry.kind, 'color');
     assert.equal(entry.characterName, 'Luna');
-    const store = new PG.GalleryStore(memStorage());
-    assert.equal(store.save(entry).ok, true);
+    const store = new PG.ArtStore(await PG.DB.open(PG.DB.memoryBackend()));
+    assert.equal((await store.save(entry)).ok, true);
 
     document.getElementById('fixtures').innerHTML = '';
     const fresh = makeStage();
-    await fresh.restore(store.list()[0].state);
+    await fresh.restore((await store.list())[0].state);
     assert.equal(fresh.snapshot().fills['luna-hair-back'], '#00ff00');
     const p = px(fresh.layers().paint, 100, 1210);
     assert.ok(p[2] > 200 && p[3] > 200, 'paint restored: ' + p);

@@ -114,22 +114,41 @@
     return a.download;
   }
 
-  /** @returns {Promise<string>} 240×360 PNG data URL */
+  /** @returns {Promise<Blob>} PNG of a canvas */
+  function toPng(canvas) {
+    return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('PNG encoding failed'))), 'image/png'));
+  }
+
+  /** @returns {Promise<Blob>} 240×360 PNG */
   async function thumbnail(stage) {
-    return (await compose(stage, 240 / PG.Stage.SIZE.w)).toDataURL('image/png');
+    return toPng(await compose(stage, 240 / PG.Stage.SIZE.w));
   }
 
   /**
    * Builds a My Gallery entry for GalleryStore.save().
-   * @returns {Promise<{characterId, characterName, thumb, state: {fills, background, paint}}>}
+   * @returns {Promise<{kind: 'color', characterId, characterName, thumb: Blob, png: Blob, state: {fills, background, paint: Blob|null}}>}
    */
   async function entry(stage, def) {
     const snap = stage.snapshot();
-    const paint = snap.paint ? stage.layers().paint.toDataURL('image/png') : null; // before any await
+    // copy the paint layer before any await: the player may keep drawing or switch character
+    let paintCopy = null;
+    if (snap.paint) {
+      paintCopy = document.createElement('canvas');
+      paintCopy.width = PG.Stage.SIZE.w;
+      paintCopy.height = PG.Stage.SIZE.h;
+      paintCopy.getContext('2d').drawImage(stage.layers().paint, 0, 0);
+    }
+    const [thumb, png, paint] = await Promise.all([
+      thumbnail(stage),
+      compose(stage, 4 / 3).then(toPng),
+      paintCopy ? toPng(paintCopy) : null,
+    ]);
     return {
+      kind: 'color',
       characterId: def.id,
       characterName: def.name,
-      thumb: await thumbnail(stage),
+      thumb,
+      png,
       state: { fills: { ...snap.fills }, background: snap.background, paint },
     };
   }

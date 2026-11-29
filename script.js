@@ -9,7 +9,13 @@
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
   // —— small persistence helpers (never throw: private mode / file:// quirks) ——
-  const storage = PG.GalleryStore.safeLocalStorage();
+  const storage = (() => {
+    try {
+      return window.localStorage || null;
+    } catch (e) {
+      return null;
+    }
+  })();
   const readJSON = (key, fallback) => {
     try {
       const v = storage && storage.getItem(key);
@@ -238,7 +244,8 @@
 
   // —— save / download / My Gallery ——
 
-  const galleryStore = new PG.GalleryStore();
+  /** Saved pictures (IndexedDB). Replaced with the real store once the DB opens at boot. */
+  let artStore = new PG.ArtStore({ available: false });
 
   /** Ignores repeat calls for the same key while one is still running (double taps). */
   const inFlight = new Set();
@@ -257,12 +264,12 @@
   const saveArtwork = once('save', async () => {
     const def = PG.Registry.byId(app.characterId);
     try {
-      const res = galleryStore.save(await PG.Exporter.entry(stage, def));
-      if (res.ok && res.paintDropped) PG.Panels.toast(PG.GalleryStore.MESSAGES.paintDropped, 'error');
+      const res = await artStore.save(await PG.Exporter.entry(stage, def));
+      if (res.ok && res.paintDropped) PG.Panels.toast(PG.ArtStore.MESSAGES.paintDropped, 'error');
       else if (res.ok) {
         PG.Panels.toast('Saved to My Gallery ✦', 'success');
         PG.Sound.play('success');
-      } else PG.Panels.toast(PG.GalleryStore.MESSAGES[res.error], 'error');
+      } else PG.Panels.toast(PG.ArtStore.MESSAGES[res.error], 'error');
     } catch (e) {
       PG.Panels.toast('Could not save this artwork', 'error');
     }
@@ -306,27 +313,42 @@
 
   function showGallery() {
     const h = PG.Panels.h;
-    const grid = h('div', { class: 'saved-grid' });
-    const render = () => {
-      const entries = galleryStore.list();
-      if (!galleryStore.storage) {
-        grid.replaceChildren(h('p', { class: 'empty' }, PG.GalleryStore.MESSAGES.unavailable));
+    const grid = h('div', { class: 'saved-grid' }, h('p', { class: 'empty' }, 'Loading…'));
+    let urls = [];
+    const freeUrls = () => {
+      urls.forEach((u) => URL.revokeObjectURL(u));
+      urls = [];
+    };
+    const thumbUrl = (blob) => {
+      const u = URL.createObjectURL(blob);
+      urls.push(u);
+      return u;
+    };
+    const render = async () => {
+      if (!artStore.available) {
+        grid.replaceChildren(h('p', { class: 'empty' }, PG.ArtStore.MESSAGES.unavailable));
         return;
       }
+      const entries = await artStore.list();
+      freeUrls();
       if (!entries.length) {
         grid.replaceChildren(h('p', { class: 'empty' }, 'No saved artworks yet — tap Save to keep your creations!'));
         return;
       }
       grid.replaceChildren(...entries.map((e) => h('figure', { class: 'saved' },
-        h('img', { src: e.thumb, alt: e.characterName + ' artwork' }),
+        h('img', { src: thumbUrl(e.thumb), alt: e.characterName + ' artwork' }),
         h('figcaption', {}, h('strong', {}, e.characterName), h('small', {}, new Date(e.createdAt).toLocaleString())),
         h('div', { class: 'saved-actions' },
           h('button', { class: 'btn small primary', onclick: async () => { m.close(); await openEntry(e); PG.Panels.toast('Opened ' + e.characterName, 'success'); } }, 'Open'),
           h('button', { class: 'btn small', onclick: () => downloadEntry(e) }, 'Download'),
-          h('button', { class: 'btn small', 'aria-label': 'Delete', onclick: () => { galleryStore.remove(e.id); render(); PG.Sound.play('click'); } }, '🗑')))));
+          h('button', { class: 'btn small', 'aria-label': 'Delete', onclick: async () => {
+            if (await artStore.remove(e.id)) PG.Sound.play('click');
+            else PG.Panels.toast("Couldn't delete that picture", 'error');
+            render();
+          } }, '🗑')))));
     };
     render();
-    const m = PG.Panels.modal({ title: 'My Gallery ✦', body: grid, actions: [{ label: 'Close' }] });
+    const m = PG.Panels.modal({ title: 'My Gallery ✦', body: grid, actions: [{ label: 'Close' }], onClose: freeUrls });
     m.el.classList.add('modal-wide');
   }
 
@@ -465,9 +487,20 @@
 
   // —— boot ——
 
+  /** Opens storage; the app works without it (saving then shows a friendly message). */
+  async function openStorage() {
+    const db = await PG.DB.openDefault();
+    artStore = new PG.ArtStore(db);
+    window.PGApp.artStore = artStore;
+    window.PGApp.db = db;
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    return db;
+  }
+
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
-    window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, galleryStore, openEntry, downloadEntry };
+    window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, artStore, openEntry, downloadEntry };
+    window.PGApp.ready = openStorage();
     stage.setTool(app.tool);
     stage.setSize(app.size);
     stage.setColor(app.color);

@@ -220,7 +220,7 @@
 
   /**
    * Modal dialog. Esc or the backdrop closes it.
-   * @param {{title: string, body: Node, actions?: {label: string, kind?: string, onClick?: () => (void|false)}[]}} o
+   * @param {{title: string, body: Node, actions?: {label: string, kind?: string, onClick?: () => (void|false)}[], onClose?: () => void}} o
    *        an action returning false keeps the modal open
    * @returns {{close: () => void, el: HTMLElement}}
    */
@@ -235,6 +235,7 @@
       closed = true;
       document.removeEventListener('keydown', onKey);
       wrap.remove();
+      if (o.onClose) o.onClose();
       modalStack.splice(modalStack.indexOf(me), 1);
       if (!modalStack.length) afterModals.splice(0).forEach((fn) => fn());
     };

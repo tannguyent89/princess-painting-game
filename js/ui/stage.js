@@ -377,7 +377,7 @@
 
     /**
      * Restores saved state (from My Gallery) as one undoable step.
-     * @param {{fills: object, background: string, paint: string|null}} state paint is a PNG data URL
+     * @param {{fills: object, background: string, paint: Blob|string|null}} state paint is a PNG Blob or data URL
      * @returns {Promise<void>}
      */
     async restore(state) {
@@ -385,11 +385,17 @@
       let paint = null;
       if (state.paint) {
         const img = new Image();
-        await new Promise((res, rej) => {
-          img.onload = res;
-          img.onerror = rej;
-          img.src = state.paint;
-        });
+        const isBlob = typeof Blob !== 'undefined' && state.paint instanceof Blob;
+        const src = isBlob ? URL.createObjectURL(state.paint) : state.paint;
+        try {
+          await new Promise((res, rej) => {
+            img.onload = res;
+            img.onerror = () => rej(new Error('saved paint could not be decoded'));
+            img.src = src;
+          });
+        } finally {
+          if (isBlob) URL.revokeObjectURL(src);
+        }
         const c = document.createElement('canvas');
         c.width = SIZE.w;
         c.height = SIZE.h;

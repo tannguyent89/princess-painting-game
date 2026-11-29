@@ -256,7 +256,7 @@
       mo.observe(d.body, { subtree: true, childList: true, attributes: true, characterData: true });
       b.click();
       // async actions (PNG export, saving) may take a moment to touch the DOM
-      for (let waited = 0; !mutations && waited < 1500; waited += 30) await new Promise((r) => setTimeout(r, 30));
+      for (let waited = 0; !mutations && waited < 5000; waited += 30) await new Promise((r) => setTimeout(r, 30));
       mo.disconnect();
       if (!mutations) dead.push(b.dataset.action);
     }
