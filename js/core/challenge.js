@@ -41,5 +41,18 @@
     return { stars, message };
   }
 
-  PG.Challenge = { create, score, TITLES };
+  /**
+   * Counts used colors that are not in the challenge palette.
+   * @param {Iterable<string>} used lowercase hexes (or markers like 'rainbow')
+   * @param {string[]} palette
+   * @returns {number}
+   */
+  function offPalette(used, palette) {
+    const allowed = new Set(palette.map((h) => h.toLowerCase()));
+    let n = 0;
+    for (const u of used) if (!allowed.has(String(u).toLowerCase())) n++;
+    return n;
+  }
+
+  PG.Challenge = { create, score, offPalette, TITLES };
 })(typeof window !== 'undefined' ? window : globalThis);

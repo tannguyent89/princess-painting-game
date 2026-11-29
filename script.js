@@ -232,6 +232,140 @@
     $$('.tab-panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === name));
   }
 
+  // —— save / download / My Gallery ——
+
+  const galleryStore = new PG.GalleryStore();
+
+  async function saveArtwork() {
+    const def = PG.Registry.byId(app.characterId);
+    try {
+      const res = galleryStore.save(await PG.Exporter.entry(stage, def));
+      if (res.ok) {
+        PG.Panels.toast('Saved to My Gallery ✦', 'success');
+        PG.Sound.play('success');
+      } else PG.Panels.toast(PG.GalleryStore.MESSAGES[res.error], 'error');
+    } catch (e) {
+      PG.Panels.toast('Could not save this artwork', 'error');
+    }
+  }
+
+  async function downloadArtwork() {
+    const def = PG.Registry.byId(app.characterId);
+    try {
+      const name = await PG.Exporter.download(stage, def);
+      PG.Panels.toast('Downloaded ' + name, 'success');
+      PG.Sound.play('success');
+    } catch (e) {
+      PG.Panels.toast('Could not create the PNG', 'error');
+    }
+  }
+
+  /** Loads a saved entry onto its character as one undoable step. */
+  async function openEntry(entry) {
+    select(entry.characterId);
+    await stage.restore(entry.state);
+  }
+
+  function showGallery() {
+    const h = PG.Panels.h;
+    const grid = h('div', { class: 'saved-grid' });
+    const render = () => {
+      const entries = galleryStore.list();
+      if (!galleryStore.storage) {
+        grid.replaceChildren(h('p', { class: 'empty' }, PG.GalleryStore.MESSAGES.unavailable));
+        return;
+      }
+      if (!entries.length) {
+        grid.replaceChildren(h('p', { class: 'empty' }, 'No saved artworks yet — tap Save to keep your creations!'));
+        return;
+      }
+      grid.replaceChildren(...entries.map((e) => h('figure', { class: 'saved' },
+        h('img', { src: e.thumb, alt: e.characterName + ' artwork' }),
+        h('figcaption', {}, h('strong', {}, e.characterName), h('small', {}, new Date(e.createdAt).toLocaleString())),
+        h('div', { class: 'saved-actions' },
+          h('button', { class: 'btn small primary', onclick: async () => { m.close(); await openEntry(e); PG.Panels.toast('Opened ' + e.characterName, 'success'); } }, 'Open'),
+          h('button', { class: 'btn small', onclick: async () => { m.close(); await openEntry(e); await downloadArtwork(); } }, 'Download'),
+          h('button', { class: 'btn small', 'aria-label': 'Delete', onclick: () => { galleryStore.remove(e.id); render(); PG.Sound.play('click'); } }, '🗑')))));
+    };
+    render();
+    const m = PG.Panels.modal({ title: 'My Gallery ✦', body: grid, actions: [{ label: 'Close' }] });
+    m.el.classList.add('modal-wide');
+  }
+
+  // —— challenge mode ——
+
+  function fmtTime(sec) {
+    return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  }
+
+  function startChallenge() {
+    endChallenge(false);
+    const c = PG.Challenge.create(Math.random, PG.Registry.all());
+    closeHome();
+    select(c.characterId);
+    stage.resetCharacter();
+    stage.usedColors.clear();
+    app.challenge = Object.assign(c, { endsAt: Date.now() + c.durationSec * 1000, timer: null });
+    if (typeof app.color !== 'string' || !c.palette.includes(app.color)) {
+      app.color = c.palette[0];
+      stage.setColor(app.color);
+    }
+    if (app.tool === 'rainbow') setTool('fill');
+    const h = PG.Panels.h;
+    const bar = $('#challenge-bar');
+    const time = h('span', { class: 'ch-time', id: 'challenge-time' }, fmtTime(c.durationSec));
+    bar.replaceChildren(
+      h('span', { class: 'ch-badge' }, '🏆 Challenge'),
+      h('strong', { class: 'ch-title' }, c.title),
+      h('span', { class: 'ch-swatches' }, c.palette.map((hex) => h('i', { style: 'background:' + hex }))),
+      time,
+      h('button', { class: 'btn small primary', 'data-action': 'finish-challenge' }, 'Finish'),
+      h('button', { class: 'btn small', 'data-action': 'exit-challenge' }, 'Exit'));
+    bar.hidden = false;
+    document.body.classList.add('in-challenge');
+    app.challenge.timer = setInterval(() => {
+      const left = Math.max(0, Math.round((app.challenge.endsAt - Date.now()) / 1000));
+      time.textContent = fmtTime(left);
+      time.classList.toggle('urgent', left <= 20);
+      if (left === 0) finishChallenge();
+    }, 250);
+    renderPalette();
+    showTab('colors');
+    PG.Panels.toast('Color ' + PG.Registry.byId(c.characterId).name + ' using only these 5 colors!', 'info');
+    PG.Sound.play('success');
+  }
+
+  function endChallenge(rerender = true) {
+    if (!app.challenge) return;
+    clearInterval(app.challenge.timer);
+    app.challenge = null;
+    $('#challenge-bar').hidden = true;
+    $('#challenge-bar').replaceChildren();
+    document.body.classList.remove('in-challenge');
+    if (rerender) renderPalette();
+  }
+
+  function finishChallenge() {
+    const c = app.challenge;
+    if (!c) return;
+    const completion = PG.State.completion(stage.snapshot(), stage.regions);
+    const result = PG.Challenge.score({ completion, offPaletteUses: PG.Challenge.offPalette(stage.usedColors, c.palette) });
+    endChallenge();
+    const h = PG.Panels.h;
+    const body = h('div', { class: 'result' },
+      h('div', { class: 'stars' }, [0, 1, 2].map((i) => h('span', { class: i < result.stars ? 'on' : '' }, '★'))),
+      h('p', { class: 'result-msg' }, result.message),
+      h('p', { class: 'result-sub' }, c.title + ' · ' + completion + '% colored'));
+    PG.Panels.modal({
+      title: 'Challenge complete!',
+      body,
+      actions: [{ label: 'Exit challenge' }, { label: 'Play again', kind: 'primary', onClick: () => startChallenge() }],
+    });
+    const r = $('#stage').getBoundingClientRect();
+    PG.Panels.sparkleBurst(r.left + r.width / 2, r.top + r.height / 2, 10 + result.stars * 10);
+    PG.Sound.play(result.stars >= 2 ? 'tada' : 'success');
+  }
+
   /** data-action → handler. Extended by later features via PGApp.actions. */
   const actions = {
     'toggle-gallery': () => document.body.classList.toggle('drawer-open'),
@@ -266,6 +400,18 @@
     next: () => select(PG.Registry.neighbor(app.characterId, 1).id),
     'random-character': () => randomCharacter(),
     reset: () => confirmReset(),
+    save: () => saveArtwork(),
+    download: () => downloadArtwork(),
+    gallery: () => {
+      showGallery();
+      PG.Sound.play('click');
+    },
+    challenge: () => startChallenge(),
+    'finish-challenge': () => finishChallenge(),
+    'exit-challenge': () => {
+      endChallenge();
+      PG.Panels.toast('Challenge ended', 'info');
+    },
   };
 
   function onClick(e) {
@@ -279,7 +425,7 @@
 
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
-    window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool };
+    window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, galleryStore };
     stage.setTool(app.tool);
     stage.setSize(app.size);
     stage.setColor(app.color);

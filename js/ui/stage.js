@@ -233,7 +233,8 @@
       if (!this.stroking) return;
       this.stroking = null;
       if (!commit || !this.def) return;
-      if (this.tool !== 'eraser' && this.tool !== 'rainbow') this._noteColor(this.color);
+      if (this.tool === 'rainbow') this.usedColors.add('rainbow');
+      else if (this.tool !== 'eraser') this._noteColor(this.color);
       const snap = PG.State.withPaint(this.snapshot(), this.paintCtx.getImageData(0, 0, SIZE.w, SIZE.h));
       this.history.push(snap);
       this._emit();
@@ -401,19 +402,22 @@
    * distance from white becomes its alpha, and its color is un-blended from white.
    * Because the browser composites the shapes in order, occluded edges never appear.
    * @param {object} def CharacterDef
-   * @returns {Promise<ImageData>} SIZE.w × SIZE.h
+   * @param {number} [w=SIZE.w] output width (height keeps the 2:3 ratio)
+   * @returns {Promise<ImageData>}
    */
-  Stage.rasterizeInk = function (def) {
-    const src = '<svg xmlns="' + SVG_NS + '" viewBox="0 0 600 900" width="' + SIZE.w + '" height="' + SIZE.h + '">' + def.svg + '</svg>';
+  Stage.rasterizeInk = function (def, w = SIZE.w) {
+    const W = Math.round(w);
+    const H = Math.round(w * 1.5);
+    const src = '<svg xmlns="' + SVG_NS + '" viewBox="0 0 600 900" width="' + W + '" height="' + H + '">' + def.svg + '</svg>';
     const img = new Image();
     return new Promise((resolve, reject) => {
       img.onload = () => {
         const c = document.createElement('canvas');
-        c.width = SIZE.w;
-        c.height = SIZE.h;
+        c.width = W;
+        c.height = H;
         const cx = c.getContext('2d', { willReadFrequently: true });
-        cx.drawImage(img, 0, 0, SIZE.w, SIZE.h);
-        const data = cx.getImageData(0, 0, SIZE.w, SIZE.h);
+        cx.drawImage(img, 0, 0, W, H);
+        const data = cx.getImageData(0, 0, W, H);
         const p = data.data;
         for (let i = 0; i < p.length; i += 4) {
           const a = p[i + 3] / 255;

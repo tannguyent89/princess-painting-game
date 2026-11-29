@@ -30,3 +30,11 @@ test('Challenge.score thresholds and off-palette penalty', () => {
   assert.equal(Challenge.score({ completion: 40, offPaletteUses: 1 }).stars, 0);
   assert.ok(Challenge.score({ completion: 0, offPaletteUses: 0 }).message);
 });
+
+test('Challenge.offPalette counts colors outside the palette', () => {
+  const { Challenge } = load();
+  const palette = ['#AA0000', '#00bb00'];
+  assert.equal(Challenge.offPalette(['#aa0000', '#00BB00'], palette), 0);
+  assert.equal(Challenge.offPalette(['#aa0000', '#123456', 'rainbow'], palette), 2);
+  assert.equal(Challenge.offPalette([], palette), 0);
+});

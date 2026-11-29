@@ -10,6 +10,7 @@ document.getElementById('f').onload = () => {
     if (!q.get('home')) w.PGApp.closeHome();
     if (q.get('theme')) w.PGApp.stage.applyTheme(w.PG.Colors.THEMES[+q.get('theme') - 1].map);
     if (q.get('char')) w.PGApp.select(q.get('char'));
+    if (q.get('act')) w.PGApp.actions[q.get('act')]();
     if (q.get('tab')) w.PGApp.actions.tab({ dataset: { tab: q.get('tab') } });
   }, 100);
 };
