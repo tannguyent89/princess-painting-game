@@ -105,6 +105,30 @@
     assert.equal(document.querySelectorAll('.sparkle').length >= 5, true);
   });
 
+  test('phone layout fits 390px and the gallery drawer opens on top', async () => {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:390px;height:844px;border:0;position:absolute;left:0;top:0;';
+    document.getElementById('fixtures').appendChild(frame);
+    await new Promise((res) => { frame.onload = res; frame.src = '../index.html'; });
+    const w = frame.contentWindow;
+    const d = frame.contentDocument;
+    await new Promise((r) => setTimeout(r, 50));
+    w.PGApp.closeHome();
+    const top = d.getElementById('topbar');
+    assert.ok(top.scrollWidth <= top.clientWidth + 1, 'top bar overflows: ' + top.scrollWidth + ' > ' + top.clientWidth);
+    const bottom = d.getElementById('bottombar');
+    assert.ok(bottom.scrollWidth <= bottom.clientWidth + 1, 'bottom bar overflows');
+    assert.ok(d.documentElement.scrollWidth <= 391, 'page scrolls sideways');
+    const mute = d.querySelector('[data-action="mute"]').getBoundingClientRect();
+    assert.ok(mute.right <= 390, 'mute button visible');
+    // headless virtual time does not finish CSS transitions; we test stacking, not animation
+    d.getElementById('left-panel').style.transition = 'none';
+    d.querySelector('[data-action="toggle-gallery"]').click();
+    await new Promise((r) => setTimeout(r, 50));
+    const hit = d.elementFromPoint(150, 400);
+    assert.ok(hit && hit.closest('#left-panel'), 'drawer is on top, got ' + (hit && hit.className));
+  });
+
   test('every button in index.html does something', async () => {
     const frame = document.createElement('iframe');
     frame.style.cssText = 'width:1300px;height:850px;border:0;position:absolute;left:0;top:0;';

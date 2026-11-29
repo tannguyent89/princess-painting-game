@@ -94,7 +94,8 @@ h3 { font-size: 0.95rem; color: var(--purple-deep); margin: 14px 0 8px; letter-s
 
 /* ---------- app grid ---------- */
 .app {
-  position: relative; z-index: 1;
+  /* no z-index: a stacking context here would trap the phone/tablet drawer under its backdrop */
+  position: relative;
   display: grid;
   grid-template-columns: 290px minmax(0, 1fr) 330px;
   grid-template-rows: var(--top-h) minmax(0, 1fr) var(--bottom-h);
@@ -392,7 +393,7 @@ body.neon-mode .char-title strong { color: #fff; text-shadow: 0 0 10px #ff2bd6; 
     gap: 8px; padding: 8px;
   }
   .topbar { gap: 6px; padding: 0 8px; }
-  .logo-main { font-size: 1.05rem; }
+  .logo-main { display: none; }
   .logo-star { font-size: 1.1rem; }
   .lbl { display: none; }
   #topbar .btn { padding: 8px 10px; }
@@ -421,9 +422,6 @@ body.neon-mode .char-title strong { color: #fff; text-shadow: 0 0 10px #ff2bd6; 
   .home-cards { grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .home-card svg { height: 100px; }
   #toasts { bottom: 76px; }
-}
-@media (max-width: 380px) {
-  .logo-main { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
