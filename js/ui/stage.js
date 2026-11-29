@@ -1,0 +1,393 @@
+/**
+ * stage.js — The painting stage.
+ *
+ * Layers (bottom → top):
+ *   1. <canvas class="layer-bg">    background scene (PG.Backgrounds.draw)
+ *   2. <svg class="layer-fill">     the character; bucket fills recolor its .r regions
+ *   3. <canvas class="layer-paint"> freehand brush / pencil / eraser / rainbow / sparkle
+ *   4. <svg class="layer-ink">      a fill-less copy of the character so outlines stay on top
+ *
+ * Only the fill layer receives pointer hits, so the bucket always targets the topmost
+ * region under the pointer. Every committed action becomes one Snapshot in the
+ * character's History (kept per character for the session).
+ */
+(function (root) {
+  'use strict';
+  const PG = (root.PG = root.PG || {});
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const SIZE = { w: 900, h: 1350 };
+  const SCALE = SIZE.w / 600; // canvas px per viewBox unit
+  const LAYER_CSS = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none;';
+
+  class Stage {
+    /**
+     * @param {HTMLElement} container scrollable host element
+     * @param {{onChange?: (info: object) => void, onAction?: (type: string) => void}} [opts]
+     */
+    constructor(container, opts = {}) {
+      this.container = container;
+      this.onChange = opts.onChange || (() => {});
+      this.onAction = opts.onAction || (() => {});
+      this.sessions = new PG.SessionStore();
+      this.tool = 'brush';
+      this.color = '#ff7eb6';
+      this.size = 12;
+      this.neon = false;
+      this.zoom = 1;
+      this.usedColors = new Set();
+      this.def = null;
+      this.stroking = null;
+
+      container.classList.add('stage-host');
+      container.style.display = 'flex';
+      container.style.overflow = 'auto';
+
+      this.zoomEl = document.createElement('div');
+      this.zoomEl.className = 'stage-zoom';
+      this.zoomEl.style.cssText = 'margin:auto;flex:none;position:relative;';
+      this.inner = document.createElement('div');
+      this.inner.className = 'stage-inner';
+      this.inner.style.cssText = 'position:relative;width:100%;height:100%;touch-action:none;user-select:none;';
+      this.zoomEl.appendChild(this.inner);
+      container.appendChild(this.zoomEl);
+
+      this.bg = this._canvas('layer-bg');
+      this.paint = this._canvas('layer-paint');
+      this.paintCtx = this.paint.getContext('2d', { willReadFrequently: true });
+      this.fillSvg = null;
+      this.inkSvg = null;
+
+      this._bindPointer();
+      this._layout();
+      if (root.ResizeObserver) new ResizeObserver(() => this._layout()).observe(container);
+    }
+
+    _canvas(cls) {
+      const c = document.createElement('canvas');
+      c.className = cls;
+      c.width = SIZE.w;
+      c.height = SIZE.h;
+      c.style.cssText = LAYER_CSS;
+      return c;
+    }
+
+    _svg(cls, def) {
+      const s = document.createElementNS(SVG_NS, 'svg');
+      s.setAttribute('class', cls);
+      s.setAttribute('viewBox', '0 0 600 900');
+      s.setAttribute('xmlns', SVG_NS);
+      s.style.cssText = LAYER_CSS;
+      // def.svg is trusted, bundled artwork from assets/characters/
+      s.innerHTML = '<defs></defs>' + def.svg;
+      return s;
+    }
+
+    /** Sizes the zoom wrapper: fit-to-container width × zoom. */
+    _layout() {
+      const cw = this.container.clientWidth - 16;
+      const ch = this.container.clientHeight - 16;
+      const base = Math.max(120, Math.min(cw, ch / 1.5));
+      this.zoomEl.style.width = Math.round(base * this.zoom) + 'px';
+      this.zoomEl.style.height = Math.round(base * 1.5 * this.zoom) + 'px';
+    }
+
+    _info() {
+      const snap = this.snapshot();
+      return {
+        characterId: this.def && this.def.id,
+        completion: this.def ? PG.State.completion(snap, this.regions) : 0,
+        canUndo: this.canUndo(),
+        canRedo: this.canRedo(),
+        zoom: this.zoom,
+      };
+    }
+
+    _emit() {
+      this.onChange(this._info());
+    }
+
+    get history() {
+      return this.sessions.get(this.def.id).history;
+    }
+
+    /**
+     * Shows a character, restoring its session (fills, paint, background, undo stack).
+     * @param {object} def CharacterDef
+     */
+    load(def) {
+      this._endStroke(false);
+      this.def = def;
+      this.regions = PG.Registry.regions(def);
+      if (this.fillSvg) this.fillSvg.remove();
+      if (this.inkSvg) this.inkSvg.remove();
+      this.fillSvg = this._svg('layer-fill', def);
+      this.fillSvg.style.pointerEvents = 'auto';
+      this.inkSvg = this._svg('layer-ink', def);
+      this.inkSvg.querySelectorAll('.r').forEach((el) => el.setAttribute('style', 'fill:none'));
+      this.inner.replaceChildren(this.bg, this.fillSvg, this.paint, this.inkSvg);
+      this._apply(this.history.current());
+      this._emit();
+    }
+
+    /** Renders a snapshot onto the layers. */
+    _apply(snap) {
+      const defs = this.fillSvg.querySelector('defs');
+      defs.replaceChildren();
+      this.fillSvg.querySelectorAll('.r').forEach((el) => {
+        const f = snap.fills[el.id];
+        if (!f) el.style.fill = '';
+        else if (typeof f === 'string') el.style.fill = f;
+        else {
+          const g = document.createElementNS(SVG_NS, 'linearGradient');
+          g.setAttribute('id', 'g-' + el.id);
+          g.setAttribute('gradientTransform', 'rotate(' + ((f.angle || 90) - 90) + ' .5 .5)');
+          [[0, f.from], [1, f.to]].forEach(([o, c]) => {
+            const s = document.createElementNS(SVG_NS, 'stop');
+            s.setAttribute('offset', o);
+            s.setAttribute('stop-color', c);
+            g.appendChild(s);
+          });
+          defs.appendChild(g);
+          el.style.fill = 'url(#g-' + el.id + ')';
+        }
+      });
+      if (snap.paint) this.paintCtx.putImageData(snap.paint, 0, 0);
+      else this.paintCtx.clearRect(0, 0, SIZE.w, SIZE.h);
+      PG.Backgrounds.draw(this.bg.getContext('2d'), snap.background, SIZE.w, SIZE.h);
+    }
+
+    _commit(snap, action) {
+      this.history.push(snap);
+      this._apply(snap);
+      this._emit();
+      if (action) this.onAction(action);
+    }
+
+    _noteColor(fill) {
+      if (typeof fill === 'string') this.usedColors.add(fill.toLowerCase());
+      else if (fill) {
+        this.usedColors.add(fill.from.toLowerCase());
+        this.usedColors.add(fill.to.toLowerCase());
+      }
+    }
+
+    // —— pointer input ——
+
+    _bindPointer() {
+      const el = this.inner;
+      el.addEventListener('pointerdown', (e) => this._down(e));
+      el.addEventListener('pointermove', (e) => this._move(e));
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => el.addEventListener(t, (e) => {
+        if (this.stroking && e.pointerId === this.stroking.id) this._endStroke(true);
+      }));
+    }
+
+    _point(e) {
+      return PG.Geometry.clientToCanvas(e.clientX, e.clientY, this.paint.getBoundingClientRect(), SIZE.w, SIZE.h);
+    }
+
+    _down(e) {
+      if (!this.def || (e.button !== undefined && e.button > 0)) return;
+      e.preventDefault();
+      if (this.tool === 'fill') return this._bucket(e.clientX, e.clientY);
+      this._endStroke(true);
+      this.stroking = { id: e.pointerId, points: [this._point(e)], hue: Math.floor(Math.random() * 360), state: {} };
+      try {
+        this.inner.setPointerCapture(e.pointerId);
+      } catch (err) {
+        /* synthetic or already-released pointers cannot be captured; strokes still work */
+      }
+      this._drawSegment();
+    }
+
+    _move(e) {
+      if (!this.stroking || e.pointerId !== this.stroking.id) return;
+      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+      (evs.length ? evs : [e]).forEach((ev) => {
+        this.stroking.points.push(this._point(ev));
+        this._drawSegment();
+      });
+    }
+
+    _drawSegment() {
+      const s = this.stroking;
+      s.hue = PG.Brushes.stroke(this.paintCtx, this.tool, s.points, {
+        color: this.color,
+        size: this.size * SCALE,
+        neon: this.neon,
+        hueStart: s.hue,
+        state: s.state,
+      });
+    }
+
+    /** Ends the current stroke; when commit is true it becomes one history entry. */
+    _endStroke(commit) {
+      if (!this.stroking) return;
+      this.stroking = null;
+      if (!commit || !this.def) return;
+      if (this.tool !== 'eraser' && this.tool !== 'rainbow') this._noteColor(this.color);
+      const snap = PG.State.withPaint(this.snapshot(), this.paintCtx.getImageData(0, 0, SIZE.w, SIZE.h));
+      this.history.push(snap);
+      this._emit();
+      this.onAction(this.tool === 'eraser' ? 'erase' : 'stroke');
+    }
+
+    /** Bucket: topmost region under the point, else the background. */
+    _bucket(clientX, clientY) {
+      const hit = document.elementsFromPoint(clientX, clientY).find((n) => n.classList && n.classList.contains('r') && this.fillSvg.contains(n));
+      const snap = this.snapshot();
+      this._noteColor(this.color);
+      if (hit) this._commit(PG.State.withFill(snap, hit.id, this.color), 'fill');
+      else {
+        const hex = typeof this.color === 'string' ? this.color : this.color.from;
+        this._commit(PG.State.withBackground(snap, 'solid:' + hex), 'fill');
+      }
+    }
+
+    // —— public API ——
+
+    /** @param {'fill'|'brush'|'pencil'|'eraser'|'rainbow'|'sparkle'} tool */
+    setTool(tool) {
+      this._endStroke(true);
+      this.tool = tool;
+    }
+    /** @param {*} fill "#rrggbb" or gradient Fill */
+    setColor(fill) {
+      this.color = fill;
+    }
+    /** @param {number} px brush size in viewBox units (1–60) */
+    setSize(px) {
+      this.size = Math.min(60, Math.max(1, Number(px) || 1));
+    }
+    setNeon(on) {
+      this.neon = !!on;
+    }
+
+    snapshot() {
+      return this.history.current();
+    }
+    canUndo() {
+      return !!this.def && this.history.canUndo();
+    }
+    canRedo() {
+      return !!this.def && this.history.canRedo();
+    }
+
+    undo() {
+      if (!this.def) return;
+      this._endStroke(true);
+      const s = this.history.undo();
+      if (s) {
+        this._apply(s);
+        this._emit();
+        this.onAction('undo');
+      }
+    }
+    redo() {
+      if (!this.def) return;
+      const s = this.history.redo();
+      if (s) {
+        this._apply(s);
+        this._emit();
+        this.onAction('undo');
+      }
+    }
+    /** Clears freehand paint only (fills stay). Undoable. */
+    clearPaint() {
+      if (this.def) this._commit(PG.State.withPaint(this.snapshot(), null), 'clear');
+    }
+    /** Back to a blank white character. Undoable. */
+    resetCharacter() {
+      if (this.def) this._commit(PG.State.empty(), 'clear');
+    }
+    /** @param {Object<string,*>} themeMap part → Fill */
+    applyTheme(themeMap) {
+      if (!this.def) return;
+      Object.values(themeMap).forEach((f) => this._noteColor(f));
+      this._commit(PG.State.withTheme(this.snapshot(), this.regions, themeMap), 'fill');
+    }
+    /** Random palette color for every region. */
+    randomize(rng = Math.random) {
+      if (!this.def) return;
+      const snap = PG.State.randomize(this.snapshot(), this.regions, rng, (r) => PG.Colors.randomColor(r));
+      Object.values(snap.fills).forEach((f) => this._noteColor(f));
+      this._commit(snap, 'fill');
+    }
+    /** @param {string} bg Backgrounds id or "solid:#rrggbb" */
+    setBackground(bg) {
+      if (this.def) this._commit(PG.State.withBackground(this.snapshot(), bg), 'click');
+    }
+
+    setZoom(z) {
+      this.zoom = PG.Geometry.clampZoom(z);
+      this._layout();
+      this._emit();
+    }
+    zoomBy(delta) {
+      this.setZoom(this.zoom + delta);
+    }
+    getZoom() {
+      return this.zoom;
+    }
+
+    /**
+     * Restores saved state (from My Gallery) as one undoable step.
+     * @param {{fills: object, background: string, paint: string|null}} state paint is a PNG data URL
+     * @returns {Promise<void>}
+     */
+    async restore(state) {
+      let paint = null;
+      if (state.paint) {
+        const img = new Image();
+        await new Promise((res, rej) => {
+          img.onload = res;
+          img.onerror = rej;
+          img.src = state.paint;
+        });
+        const c = document.createElement('canvas');
+        c.width = SIZE.w;
+        c.height = SIZE.h;
+        const cx = c.getContext('2d');
+        cx.drawImage(img, 0, 0, SIZE.w, SIZE.h);
+        paint = cx.getImageData(0, 0, SIZE.w, SIZE.h);
+      }
+      this._commit({ fills: { ...(state.fills || {}) }, background: state.background || 'white', paint }, 'fill');
+    }
+
+    /** @returns {{bg: HTMLCanvasElement, fillSvg: SVGSVGElement, paint: HTMLCanvasElement, inkSvg: SVGSVGElement}} */
+    layers() {
+      return { bg: this.bg, fillSvg: this.fillSvg, paint: this.paint, inkSvg: this.inkSvg };
+    }
+
+    /**
+     * Keyboard shortcuts: Ctrl/Cmd+Z undo, Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z redo,
+     * F/B/P/E tools, +/- zoom. Ignored while typing in form fields.
+     * @param {(tool: string) => void} [onTool] notified when a tool key is pressed
+     */
+    bindKeyboard(target = document, onTool = () => {}) {
+      target.addEventListener('keydown', (e) => {
+        const tag = (e.target && e.target.tagName) || '';
+        if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
+        const mod = e.ctrlKey || e.metaKey;
+        const k = e.key.toLowerCase();
+        if (mod && k === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          this.undo();
+        } else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) {
+          e.preventDefault();
+          this.redo();
+        } else if (!mod && !e.altKey) {
+          const tools = { f: 'fill', b: 'brush', p: 'pencil', e: 'eraser', r: 'rainbow', s: 'sparkle' };
+          if (tools[k]) {
+            this.setTool(tools[k]);
+            onTool(tools[k]);
+          } else if (k === '+' || k === '=') this.zoomBy(PG.Geometry.ZOOM.step);
+          else if (k === '-') this.zoomBy(-PG.Geometry.ZOOM.step);
+        }
+      });
+    }
+  }
+
+  Stage.SIZE = SIZE;
+  PG.Stage = Stage;
+})(typeof window !== 'undefined' ? window : globalThis);

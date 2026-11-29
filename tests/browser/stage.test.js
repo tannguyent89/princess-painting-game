@@ -1,0 +1,285 @@
+/* Stage tests: real characters, synthetic pointer events. */
+(function () {
+  'use strict';
+  const luna = () => PG.Registry.byId('luna');
+  const mochi = () => PG.Registry.byId('mochi');
+
+  function makeStage(def = luna(), w = 400, h = 600) {
+    const el = fixture(w, h);
+    const changes = [];
+    const stage = new PG.Stage(el, { onChange: (info) => changes.push(info) });
+    stage.load(def);
+    return { el, stage, changes };
+  }
+
+  /** A point strictly inside region `id` (verified with elementsFromPoint). */
+  function pointIn(stage, id) {
+    const el = stage.layers().fillSvg.querySelector('#' + id);
+    const r = el.getBoundingClientRect();
+    for (let fy = 0.5; fy < 0.95; fy += 0.07) {
+      for (let fx = 0.5; fx < 0.95; fx += 0.07) {
+        for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+          const x = r.left + r.width * (0.5 + sx * (fx - 0.5));
+          const y = r.top + r.height * (0.5 + sy * (fy - 0.5));
+          const top = document.elementsFromPoint(x, y).find((e) => e.classList && e.classList.contains('r'));
+          if (top === el) return { x, y };
+        }
+      }
+    }
+    throw new Error('no visible point in ' + id);
+  }
+
+  function fire(type, x, y, target) {
+    const t = target || document.elementFromPoint(x, y);
+    t.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 7, bubbles: true, isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
+  }
+
+  function drag(stage, pts) {
+    fire('pointerdown', pts[0].x, pts[0].y);
+    const inner = stage.layers().paint.parentNode;
+    for (const p of pts.slice(1)) fire('pointermove', p.x, p.y, inner);
+    fire('pointerup', pts[pts.length - 1].x, pts[pts.length - 1].y, inner);
+  }
+
+  function alphaAt(stage, clientX, clientY) {
+    const c = stage.layers().paint;
+    const p = PG.Geometry.clientToCanvas(clientX, clientY, c.getBoundingClientRect(), c.width, c.height);
+    return c.getContext('2d').getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data[3];
+  }
+
+  const fillOf = (stage, id) => stage.snapshot().fills[id];
+
+  test('load renders four layers with all regions', () => {
+    const { stage } = makeStage();
+    const L = stage.layers();
+    assert.ok(L.bg instanceof HTMLCanvasElement && L.paint instanceof HTMLCanvasElement);
+    assert.equal(L.fillSvg.querySelectorAll('.r').length, PG.Registry.regions(luna()).length);
+    assert.equal(L.inkSvg.querySelectorAll('.r').length, PG.Registry.regions(luna()).length);
+    assert.equal(L.paint.width, 900);
+    assert.equal(getComputedStyle(L.inkSvg).pointerEvents, 'none');
+  });
+
+  test('bucket fills only the clicked region', () => {
+    const { stage } = makeStage();
+    stage.setTool('fill');
+    stage.setColor('#ff66aa');
+    const p = pointIn(stage, 'luna-top-corset');
+    fire('pointerdown', p.x, p.y);
+    fire('pointerup', p.x, p.y);
+    assert.equal(fillOf(stage, 'luna-top-corset'), '#ff66aa');
+    assert.equal(Object.keys(stage.snapshot().fills).length, 1);
+    const el = stage.layers().fillSvg.querySelector('#luna-top-corset');
+    assert.equal(getComputedStyle(el).fill, 'rgb(255, 102, 170)');
+    const other = stage.layers().fillSvg.querySelector('#luna-bottom-skirt');
+    assert.equal(getComputedStyle(other).fill, 'rgb(255, 255, 255)');
+  });
+
+  test('bucket on ink line fills region beneath', () => {
+    const { stage } = makeStage();
+    stage.setTool('fill');
+    stage.setColor('#00aa00');
+    const skirt = stage.layers().fillSvg.querySelector('#luna-bottom-skirt').getBoundingClientRect();
+    const line = stage.layers().inkSvg.querySelector('.lines path[d^="M270 482"]');
+    assert.ok(line, 'pleat line exists');
+    const lr = line.getBoundingClientRect();
+    const x = lr.left + lr.width / 2;
+    const y = lr.top + lr.height / 2;
+    assert.ok(y > skirt.top && y < skirt.bottom);
+    fire('pointerdown', x, y);
+    fire('pointerup', x, y);
+    assert.equal(fillOf(stage, 'luna-bottom-skirt'), '#00aa00');
+  });
+
+  test('bucket on empty area sets background', () => {
+    const { stage } = makeStage();
+    stage.setTool('fill');
+    stage.setColor('#ff66aa');
+    const r = stage.layers().paint.getBoundingClientRect();
+    fire('pointerdown', r.left + 5, r.top + 5);
+    fire('pointerup', r.left + 5, r.top + 5);
+    assert.equal(stage.snapshot().background, 'solid:#ff66aa');
+    assert.equal(Object.keys(stage.snapshot().fills).length, 0);
+  });
+
+  test('gradient fill creates a linearGradient def', () => {
+    const { stage } = makeStage();
+    stage.setTool('fill');
+    stage.setColor({ type: 'gradient', from: '#ff0000', to: '#0000ff', angle: 90 });
+    const p = pointIn(stage, 'luna-bottom-skirt');
+    fire('pointerdown', p.x, p.y);
+    fire('pointerup', p.x, p.y);
+    const g = stage.layers().fillSvg.querySelector('linearGradient#g-luna-bottom-skirt');
+    assert.ok(g, 'gradient def');
+    assert.ok(stage.layers().fillSvg.querySelector('#luna-bottom-skirt').style.fill.includes('g-luna-bottom-skirt'));
+  });
+
+  test('brush stroke paints pixels and adds one history entry', () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    stage.setColor('#0000ff');
+    stage.setSize(20);
+    const r = stage.layers().paint.getBoundingClientRect();
+    drag(stage, [{ x: r.left + 100, y: r.top + 300 }, { x: r.left + 150, y: r.top + 300 }, { x: r.left + 200, y: r.top + 300 }]);
+    assert.ok(alphaAt(stage, r.left + 150, r.top + 300) > 0, 'painted');
+    assert.equal(stage.canUndo(), true);
+    stage.undo();
+    assert.equal(alphaAt(stage, r.left + 150, r.top + 300), 0, 'undo clears');
+    assert.equal(stage.canUndo(), false);
+  });
+
+  test('stroke ends on pointercancel with one history entry', () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    stage.setColor('#0000ff');
+    const r = stage.layers().paint.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    fire('pointerdown', r.left + 100, r.top + 200);
+    fire('pointermove', r.left + 160, r.top + 220, inner);
+    fire('pointercancel', r.left + 160, r.top + 220, inner);
+    inner.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 7, bubbles: true }));
+    fire('pointermove', r.left + 250, r.top + 260, inner);
+    assert.equal(alphaAt(stage, r.left + 250, r.top + 260), 0, 'no painting after cancel');
+    assert.equal(stage.canUndo(), true);
+    stage.undo();
+    assert.equal(stage.canUndo(), false, 'exactly one entry');
+  });
+
+  test('eraser removes paint but not fills', () => {
+    const { stage } = makeStage();
+    stage.setTool('fill');
+    stage.setColor('#ff0000');
+    const p = pointIn(stage, 'luna-bottom-skirt');
+    fire('pointerdown', p.x, p.y);
+    fire('pointerup', p.x, p.y);
+    stage.setTool('brush');
+    stage.setSize(30);
+    drag(stage, [p, { x: p.x + 20, y: p.y }]);
+    assert.ok(alphaAt(stage, p.x + 10, p.y) > 0);
+    stage.setTool('eraser');
+    stage.setSize(60);
+    drag(stage, [p, { x: p.x + 20, y: p.y }]);
+    assert.equal(alphaAt(stage, p.x + 10, p.y), 0);
+    assert.equal(fillOf(stage, 'luna-bottom-skirt'), '#ff0000');
+  });
+
+  test('undo/redo across fill, stroke and reset', () => {
+    const { stage } = makeStage();
+    stage.setTool('fill');
+    stage.setColor('#ff0000');
+    const p = pointIn(stage, 'luna-top-corset');
+    fire('pointerdown', p.x, p.y);
+    fire('pointerup', p.x, p.y);
+    stage.setTool('brush');
+    drag(stage, [p, { x: p.x + 30, y: p.y }]);
+    stage.resetCharacter();
+    assert.equal(Object.keys(stage.snapshot().fills).length, 0);
+    assert.equal(alphaAt(stage, p.x + 15, p.y), 0);
+    stage.undo();
+    assert.ok(alphaAt(stage, p.x + 15, p.y) > 0, 'stroke back');
+    assert.equal(fillOf(stage, 'luna-top-corset'), '#ff0000');
+    stage.undo();
+    stage.undo();
+    assert.equal(fillOf(stage, 'luna-top-corset'), undefined);
+    stage.redo();
+    assert.equal(fillOf(stage, 'luna-top-corset'), '#ff0000');
+    assert.equal(getComputedStyle(stage.layers().fillSvg.querySelector('#luna-top-corset')).fill, 'rgb(255, 0, 0)');
+  });
+
+  test('clearPaint keeps fills and is undoable', () => {
+    const { stage } = makeStage();
+    stage.setTool('fill');
+    stage.setColor('#ff0000');
+    const p = pointIn(stage, 'luna-top-corset');
+    fire('pointerdown', p.x, p.y);
+    fire('pointerup', p.x, p.y);
+    stage.setTool('brush');
+    drag(stage, [p, { x: p.x + 30, y: p.y }]);
+    stage.clearPaint();
+    assert.equal(alphaAt(stage, p.x + 15, p.y), 0);
+    assert.equal(fillOf(stage, 'luna-top-corset'), '#ff0000');
+    stage.undo();
+    assert.ok(alphaAt(stage, p.x + 15, p.y) > 0);
+  });
+
+  test('switching characters preserves work', () => {
+    const { stage } = makeStage();
+    stage.setTool('fill');
+    stage.setColor('#123456');
+    const p = pointIn(stage, 'luna-top-corset');
+    fire('pointerdown', p.x, p.y);
+    fire('pointerup', p.x, p.y);
+    stage.load(mochi());
+    assert.equal(Object.keys(stage.snapshot().fills).length, 0);
+    assert.equal(stage.layers().fillSvg.querySelectorAll('#mochi-fur-body').length, 1);
+    stage.load(luna());
+    assert.equal(fillOf(stage, 'luna-top-corset'), '#123456');
+    assert.equal(stage.canUndo(), true);
+  });
+
+  test('zoom maps strokes under the cursor', () => {
+    const { stage, el } = makeStage();
+    stage.setZoom(2);
+    assert.equal(stage.getZoom(), 2);
+    assert.ok(el.scrollWidth > el.clientWidth, 'container scrolls when zoomed');
+    el.scrollLeft = 120;
+    el.scrollTop = 200;
+    stage.setTool('brush');
+    stage.setSize(10);
+    stage.setColor('#000000');
+    const r = el.getBoundingClientRect();
+    drag(stage, [{ x: r.left + 150, y: r.top + 250 }, { x: r.left + 190, y: r.top + 250 }]);
+    assert.ok(alphaAt(stage, r.left + 170, r.top + 250) > 0);
+    stage.setZoom(9);
+    assert.equal(stage.getZoom(), 3);
+  });
+
+  test('completion reported through onChange and theme fills all mapped parts', () => {
+    const { stage, changes } = makeStage();
+    stage.applyTheme(PG.Colors.THEMES[0].map);
+    assert.equal(changes[changes.length - 1].completion, 100);
+    assert.equal(changes[changes.length - 1].canUndo, true);
+    stage.undo();
+    assert.equal(changes[changes.length - 1].completion, 0);
+  });
+
+  test('randomize fills every region and records used colors', () => {
+    const { stage } = makeStage(mochi());
+    stage.randomize(PG.Geometry.mulberry32(3));
+    assert.equal(PG.State.completion(stage.snapshot(), PG.Registry.regions(mochi())), 100);
+    assert.ok(stage.usedColors.size > 0);
+  });
+
+  test('restore loads fills, background and paint', async () => {
+    const { stage } = makeStage();
+    const c = document.createElement('canvas');
+    c.width = 900;
+    c.height = 1350;
+    const cx = c.getContext('2d');
+    cx.fillStyle = '#00ff00';
+    cx.fillRect(0, 0, 50, 50);
+    await stage.restore({ fills: { 'luna-top-corset': '#abcdef' }, background: 'stars', paint: c.toDataURL() });
+    assert.equal(fillOf(stage, 'luna-top-corset'), '#abcdef');
+    assert.equal(stage.snapshot().background, 'stars');
+    assert.equal(stage.layers().paint.getContext('2d').getImageData(10, 10, 1, 1).data[1], 255);
+    assert.equal(stage.canUndo(), true);
+  });
+
+  test('rainbow, sparkle and pencil tools paint', () => {
+    for (const tool of ['rainbow', 'sparkle', 'pencil']) {
+      document.getElementById('fixtures').innerHTML = '';
+      const { stage } = makeStage();
+      stage.setTool(tool);
+      stage.setSize(24);
+      stage.setColor('#ff00ff');
+      const r = stage.layers().paint.getBoundingClientRect();
+      const pts = [];
+      for (let i = 0; i <= 10; i++) pts.push({ x: r.left + 80 + i * 20, y: r.top + 300 });
+      drag(stage, pts);
+      const c = stage.layers().paint;
+      const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i]) n++;
+      assert.ok(n > 50, tool + ' painted ' + n);
+    }
+  });
+})();

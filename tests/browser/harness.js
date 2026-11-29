@@ -1,0 +1,55 @@
+/**
+ * Minimal in-browser test harness. Tests run sequentially after load.
+ * document.title becomes "PASS <n>" or "FAIL <failed>/<total>"; #summary mirrors it.
+ */
+(function () {
+  'use strict';
+  const tests = [];
+  window.test = (name, fn) => tests.push({ name, fn });
+  const fmt = (v) => {
+    try {
+      return JSON.stringify(v);
+    } catch (e) {
+      return String(v);
+    }
+  };
+  window.assert = {
+    ok(v, msg) {
+      if (!v) throw new Error(msg || 'expected truthy, got ' + fmt(v));
+    },
+    equal(a, b, msg) {
+      if (a !== b) throw new Error((msg ? msg + ': ' : '') + 'expected ' + fmt(b) + ', got ' + fmt(a));
+    },
+    deepEqual(a, b, msg) {
+      if (fmt(a) !== fmt(b)) throw new Error((msg ? msg + ': ' : '') + 'expected ' + fmt(b) + ', got ' + fmt(a));
+    },
+  };
+  /** Fresh fixture element for a test. */
+  window.fixture = (w = 400, h = 600) => {
+    const el = document.createElement('div');
+    el.className = 'fixture';
+    el.style.cssText = 'width:' + w + 'px;height:' + h + 'px;position:relative;overflow:auto;';
+    document.getElementById('fixtures').appendChild(el);
+    return el;
+  };
+  window.addEventListener('load', async () => {
+    const list = document.getElementById('results');
+    let failed = 0;
+    for (const t of tests) {
+      const li = document.createElement('li');
+      try {
+        await t.fn();
+        li.textContent = '✔ ' + t.name;
+      } catch (e) {
+        failed++;
+        li.textContent = '✖ ' + t.name + ' — ' + (e && e.message);
+        li.style.color = '#c00';
+      }
+      list.appendChild(li);
+      document.getElementById('fixtures').innerHTML = '';
+    }
+    const summary = failed ? 'FAIL ' + failed + '/' + tests.length : 'PASS ' + tests.length;
+    document.title = summary;
+    document.getElementById('summary').textContent = summary;
+  });
+})();
