@@ -148,6 +148,90 @@
     w.PGApp.actions['exit-challenge']();
   });
 
+  /** Loads index.html in a desktop-size iframe; resolves {w, d, errors}. */
+  async function appFrame() {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:1300px;height:850px;border:0;position:absolute;left:0;top:0;';
+    document.getElementById('fixtures').appendChild(frame);
+    await new Promise((res) => { frame.onload = res; frame.src = '../index.html'; });
+    const w = frame.contentWindow;
+    const errors = [];
+    w.addEventListener('error', (e) => errors.push(e.message));
+    w.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
+    await new Promise((r) => setTimeout(r, 60));
+    if (w.PGApp.ready) await w.PGApp.ready;
+    w.PGApp.closeHome();
+    return { w, d: frame.contentDocument, errors };
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const key = (w, k, opts = {}) => w.document.dispatchEvent(new w.KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true }, opts)));
+
+  test('double-tapping Save stores one picture', async () => {
+    const { w, d } = await appFrame();
+    let calls = 0;
+    const real = w.PG.Exporter.entry;
+    w.PG.Exporter.entry = (...a) => { calls++; return real(...a); };
+    const save = d.querySelector('[data-action="save"]');
+    save.click();
+    save.click();
+    await sleep(800);
+    assert.equal(calls, 1);
+  });
+
+  test('shortcuts are ignored while a dialog or Home is open', async () => {
+    const { w } = await appFrame();
+    w.PGApp.stage.applyTheme({ hair: '#ff0000' });
+    const before = w.PGApp.stage.history.index;
+    w.PGApp.actions.reset();
+    key(w, 'e');
+    key(w, 'z', { ctrlKey: true });
+    assert.equal(w.PGApp.app.tool, 'fill', 'tool unchanged');
+    assert.equal(w.PGApp.stage.history.index, before, 'undo blocked');
+    w.document.querySelectorAll('.modal').forEach((m) => m.remove());
+    w.PGApp.openHome();
+    key(w, 'z', { ctrlKey: true });
+    assert.equal(w.PGApp.stage.history.index, before, 'undo blocked behind Home');
+  });
+
+  test('Escape closes only the top dialog', async () => {
+    const { w, d } = await appFrame();
+    w.PG.Panels.modal({ title: 'A', body: d.createElement('p') });
+    w.PG.Panels.modal({ title: 'B', body: d.createElement('p') });
+    key(w, 'Escape');
+    assert.equal(d.querySelectorAll('.modal').length, 1);
+    assert.ok(d.querySelector('.modal').textContent.includes('A'));
+  });
+
+  test('challenge result waits for an open dialog', async () => {
+    const { w, d } = await appFrame();
+    w.PGApp.actions.challenge();
+    w.PGApp.actions.gallery();
+    await sleep(50);
+    w.PGApp.actions['finish-challenge']();
+    assert.equal(d.querySelectorAll('.modal').length, 1, 'only the gallery');
+    key(w, 'Escape');
+    await sleep(20);
+    assert.equal(d.querySelectorAll('.modal').length, 1);
+    assert.ok(d.querySelector('.modal').textContent.includes('Challenge complete'));
+  });
+
+  test('opening a picture of a missing character does nothing', async () => {
+    const { w, d } = await appFrame();
+    w.PGApp.stage.applyTheme({ hair: '#ff0000' });
+    const fills = JSON.stringify(w.PGApp.stage.snapshot().fills);
+    await w.PGApp.openEntry({ characterId: 'ghost', characterName: 'Ghost', state: { fills: { x: '#ffffff' }, background: 'white', paint: null } });
+    assert.equal(JSON.stringify(w.PGApp.stage.snapshot().fills), fills);
+    assert.ok([...d.querySelectorAll('.toast')].some((t) => t.textContent.includes("isn't here")));
+  });
+
+  test('corrupt saved picture shows a friendly error', async () => {
+    const { w, d, errors } = await appFrame();
+    await w.PGApp.openEntry({ characterId: 'luna', characterName: 'Luna', state: { fills: {}, background: 'white', paint: 'data:image/png;base64,AAAA' } });
+    await sleep(50);
+    assert.ok([...d.querySelectorAll('.toast')].some((t) => t.textContent.includes("couldn't be opened")));
+    assert.deepEqual(errors, []);
+  });
+
   test('every button in index.html does something', async () => {
     const frame = document.createElement('iframe');
     frame.style.cssText = 'width:1300px;height:850px;border:0;position:absolute;left:0;top:0;';

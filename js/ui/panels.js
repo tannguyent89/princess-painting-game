@@ -224,16 +224,26 @@
    *        an action returning false keeps the modal open
    * @returns {{close: () => void, el: HTMLElement}}
    */
+  const modalStack = [];
+  const afterModals = [];
+
   function modal(o) {
     let closed = false;
+    const me = {};
     const close = () => {
       if (closed) return;
       closed = true;
       document.removeEventListener('keydown', onKey);
       wrap.remove();
+      modalStack.splice(modalStack.indexOf(me), 1);
+      if (!modalStack.length) afterModals.splice(0).forEach((fn) => fn());
     };
+    // only the topmost dialog reacts to Escape
     const onKey = (e) => {
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape' && modalStack[modalStack.length - 1] === me) {
+        e.stopImmediatePropagation();
+        close();
+      }
     };
     const box = h('div', { class: 'modal-box', role: 'dialog', 'aria-modal': 'true', 'aria-label': o.title },
       h('button', { class: 'modal-x', 'aria-label': 'Close', onclick: close }, '×'),
@@ -247,11 +257,23 @@
         },
       }, a.label))));
     const wrap = h('div', { class: 'modal', onclick: (e) => e.target === wrap && close() }, box);
+    modalStack.push(me);
     document.body.appendChild(wrap);
     document.addEventListener('keydown', onKey);
     const first = box.querySelector('.modal-actions button') || box.querySelector('button');
     if (first) first.focus();
     return { close, el: wrap };
+  }
+
+  /** @returns {boolean} true while a dialog or the Home screen covers the stage */
+  function anyOverlayOpen() {
+    return modalStack.length > 0 || !!document.querySelector('.modal, #home.open');
+  }
+
+  /** Runs fn now if no dialog is open, otherwise right after the last one closes. */
+  function whenNoModal(fn) {
+    if (modalStack.length) afterModals.push(fn);
+    else fn();
   }
 
   /** Burst of ✦ particles at viewport coordinates (x, y). */
@@ -271,5 +293,5 @@
     }
   }
 
-  PG.Panels = { h, fillCss, thumbnail, renderGallery, renderPalette, renderTools, toast, modal, sparkleBurst, icon, TOOLS };
+  PG.Panels = { h, fillCss, thumbnail, renderGallery, renderPalette, renderTools, toast, modal, anyOverlayOpen, whenNoModal, sparkleBurst, icon, TOOLS };
 })(typeof window !== 'undefined' ? window : globalThis);

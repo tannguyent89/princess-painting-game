@@ -411,9 +411,11 @@
      * Keyboard shortcuts: Ctrl/Cmd+Z undo, Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z redo,
      * F/B/P/E tools, +/- zoom. Ignored while typing in form fields.
      * @param {(tool: string) => void} [onTool] notified when a tool key is pressed
+     * @param {() => boolean} [isBlocked] shortcuts are ignored while this returns true (dialogs, Home)
      */
-    bindKeyboard(target = document, onTool = () => {}) {
+    bindKeyboard(target = document, onTool = () => {}, isBlocked = () => false) {
       target.addEventListener('keydown', (e) => {
+        if (isBlocked()) return;
         const tag = (e.target && e.target.tagName) || '';
         if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
         const mod = e.ctrlKey || e.metaKey;

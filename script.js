@@ -240,7 +240,21 @@
 
   const galleryStore = new PG.GalleryStore();
 
-  async function saveArtwork() {
+  /** Ignores repeat calls for the same key while one is still running (double taps). */
+  const inFlight = new Set();
+  function once(key, fn) {
+    return async (...args) => {
+      if (inFlight.has(key)) return;
+      inFlight.add(key);
+      try {
+        return await fn(...args);
+      } finally {
+        inFlight.delete(key);
+      }
+    };
+  }
+
+  const saveArtwork = once('save', async () => {
     const def = PG.Registry.byId(app.characterId);
     try {
       const res = galleryStore.save(await PG.Exporter.entry(stage, def));
@@ -252,9 +266,9 @@
     } catch (e) {
       PG.Panels.toast('Could not save this artwork', 'error');
     }
-  }
+  });
 
-  async function downloadArtwork() {
+  const downloadArtwork = once('download', async () => {
     const def = PG.Registry.byId(app.characterId);
     try {
       const name = await PG.Exporter.download(stage, def);
@@ -263,25 +277,32 @@
     } catch (e) {
       PG.Panels.toast('Could not create the PNG', 'error');
     }
-  }
+  });
+
+  const MISSING = "This picture's character isn't here anymore";
 
   /** Loads a saved entry onto its character as one undoable step. */
   async function openEntry(entry) {
+    if (!PG.Registry.byId(entry.characterId)) return PG.Panels.toast(MISSING, 'error');
     select(entry.characterId);
-    await stage.restore(entry.state);
+    try {
+      await stage.restore(entry.state);
+    } catch (err) {
+      PG.Panels.toast("Oops! That picture couldn't be opened", 'error');
+    }
   }
 
   /** Downloads a saved artwork without touching the canvas the player is working on. */
-  async function downloadEntry(entry) {
+  const downloadEntry = once('download-entry', async (entry) => {
     const def = PG.Registry.byId(entry.characterId);
-    if (!def) return PG.Panels.toast('This character is no longer available', 'error');
+    if (!def) return PG.Panels.toast(MISSING, 'error');
     try {
       const name = await PG.Exporter.downloadState(def, entry.state);
       PG.Panels.toast('Downloaded ' + name, 'success');
     } catch (err) {
       PG.Panels.toast('Could not create the PNG', 'error');
     }
-  }
+  });
 
   function showGallery() {
     const h = PG.Panels.h;
@@ -374,14 +395,17 @@
       h('div', { class: 'stars' }, [0, 1, 2].map((i) => h('span', { class: i < result.stars ? 'on' : '' }, '★'))),
       h('p', { class: 'result-msg' }, result.message),
       h('p', { class: 'result-sub' }, c.title + ' · ' + completion + '% colored'));
-    PG.Panels.modal({
-      title: 'Challenge complete!',
-      body,
-      actions: [{ label: 'Exit challenge' }, { label: 'Play again', kind: 'primary', onClick: () => startChallenge() }],
+    // never stack the result on top of another dialog: show it once that one closes
+    PG.Panels.whenNoModal(() => {
+      PG.Panels.modal({
+        title: 'Challenge complete!',
+        body,
+        actions: [{ label: 'Exit challenge' }, { label: 'Play again', kind: 'primary', onClick: () => startChallenge() }],
+      });
+      const r = $('#stage').getBoundingClientRect();
+      PG.Panels.sparkleBurst(r.left + r.width / 2, r.top + r.height / 2, 10 + result.stars * 10);
+      PG.Sound.play(result.stars >= 2 ? 'tada' : 'success');
     });
-    const r = $('#stage').getBoundingClientRect();
-    PG.Panels.sparkleBurst(r.left + r.width / 2, r.top + r.height / 2, 10 + result.stars * 10);
-    PG.Sound.play(result.stars >= 2 ? 'tada' : 'success');
   }
 
   /** data-action → handler. Extended by later features via PGApp.actions. */
@@ -443,7 +467,7 @@
 
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
-    window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, galleryStore };
+    window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, galleryStore, openEntry, downloadEntry };
     stage.setTool(app.tool);
     stage.setSize(app.size);
     stage.setColor(app.color);
@@ -452,7 +476,7 @@
       app.tool = t;
       $('#stage').dataset.tool = t;
       renderTools();
-    });
+    }, PG.Panels.anyOverlayOpen);
     $('#stage').addEventListener('pointerdown', (e) => (app.lastPointer = { x: e.clientX, y: e.clientY }));
     buildThemes();
     renderBackgrounds();
