@@ -246,7 +246,7 @@
     drag(stage, [{ x: r.left + 150, y: r.top + 250 }, { x: r.left + 190, y: r.top + 250 }]);
     assert.ok(alphaAt(stage, r.left + 170, r.top + 250) > 0);
     stage.setZoom(9);
-    assert.equal(stage.getZoom(), 3);
+    assert.equal(stage.getZoom(), 4); // 400% max since phase 2a
   });
 
   test('completion reported through onChange and theme fills all mapped parts', () => {
@@ -385,8 +385,8 @@
     fireId('pointermove', r.left + 300, r.top + 380, 8, inner);
     fireId('pointerup', r.left + 160, r.top + 300, 7, inner);
     fireId('pointerup', r.left + 300, r.top + 380, 8, inner);
-    assert.ok(alphaAt(stage, r.left + 130, r.top + 300) > 0, 'stroke kept');
-    assert.equal(alphaAt(stage, r.left + 280, r.top + 380), 0, 'second finger never paints');
+    // the second finger zooms/pans the view (phase 2a), so check the canvas itself, not a screen point
+    assert.ok(painted(stage) > 0, 'stroke kept');
     stage.undo();
     assert.equal(stage.canUndo(), false, 'one entry');
   });
@@ -425,5 +425,101 @@
     fireId('pointermove', r.left + 180, r.top + 400, 7, inner);
     fireId('pointerup', r.left + 180, r.top + 400, 7, inner);
     assert.ok(alphaAt(stage, r.left + 140, r.top + 400) > 0, 'painting works again');
+  });
+
+  // —— Phase 2a Task 3: pinch, pan, Pencil ——
+
+  function painted(stage) {
+    const c = stage.layers().paint;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
+    return n;
+  }
+
+  test('pinch zooms around the fingers and never paints', () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    const r = stage.layers().paint.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    fireId('pointerdown', cx - 50, cy, 7);
+    fireId('pointerdown', cx + 50, cy, 8);
+    fireId('pointermove', cx - 100, cy, 7, inner);
+    fireId('pointermove', cx + 100, cy, 8, inner);
+    assert.ok(Math.abs(stage.getZoom() - 2) < 0.05, 'zoom ' + stage.getZoom());
+    fireId('pointerup', cx - 100, cy, 7, inner);
+    fireId('pointerup', cx + 100, cy, 8, inner);
+    assert.equal(painted(stage), 0, 'no marks');
+  });
+
+  test('two-finger pan moves the view', () => {
+    const { stage, el } = makeStage();
+    stage.setZoom(2);
+    el.scrollLeft = 200;
+    el.scrollTop = 300;
+    const r = el.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    fireId('pointerdown', r.left + 150, r.top + 250, 7);
+    fireId('pointerdown', r.left + 250, r.top + 250, 8);
+    fireId('pointermove', r.left + 200, r.top + 280, 7, inner);
+    fireId('pointermove', r.left + 300, r.top + 280, 8, inner);
+    assert.ok(Math.abs(el.scrollLeft - 150) <= 3, 'scrollLeft ' + el.scrollLeft);
+    assert.ok(Math.abs(el.scrollTop - 270) <= 3, 'scrollTop ' + el.scrollTop);
+    assert.ok(Math.abs(stage.getZoom() - 2) < 0.05, 'zoom unchanged');
+    fireId('pointerup', r.left + 200, r.top + 280, 7, inner);
+    fireId('pointerup', r.left + 300, r.top + 280, 8, inner);
+  });
+
+  test('pinch after a stroke started keeps the stroke and zooms around the fingers', async () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    stage.setSize(20);
+    const r = stage.layers().paint.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    fireId('pointerdown', r.left + 60, r.top + 100, 7);
+    fireId('pointermove', r.left + 120, r.top + 100, 7, inner);
+    await new Promise((res) => setTimeout(res, 200));
+    fireId('pointerdown', r.left + 200, r.top + 400, 8);
+    fireId('pointermove', r.left + 60, r.top + 100, 7, inner);
+    fireId('pointermove', r.left + 300, r.top + 480, 8, inner);
+    fireId('pointerup', r.left + 60, r.top + 100, 7, inner);
+    fireId('pointerup', r.left + 300, r.top + 480, 8, inner);
+    assert.ok(stage.getZoom() > 1.05, 'zoomed in: ' + stage.getZoom());
+    assert.equal(stage.canUndo(), true, 'stroke kept');
+    stage.undo();
+    assert.equal(stage.canUndo(), false, 'one entry');
+    assert.equal(painted(stage), 0, 'finger 8 never painted');
+  });
+
+  test('Apple Pencil pressure changes brush width', () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    stage.setSize(20);
+    const r = stage.layers().paint.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    const strokeAt = (y, pressure) => {
+      const opts = { pointerType: 'pen', pressure };
+      const ev = (type, x, target) => (target || document.elementFromPoint(x, r.top + y)).dispatchEvent(new PointerEvent(type, Object.assign({ clientX: x, clientY: r.top + y, pointerId: 21, bubbles: true, isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 }, opts)));
+      ev('pointerdown', r.left + 60);
+      ev('pointermove', r.left + 200, inner);
+      ev('pointerup', r.left + 200, inner);
+    };
+    strokeAt(150, 0.2);
+    strokeAt(400, 1.0);
+    const c = stage.layers().paint;
+    const band = (yClient) => {
+      const p = PG.Geometry.clientToCanvas(r.left + 130, yClient, c.getBoundingClientRect(), c.width, c.height);
+      const col = c.getContext('2d').getImageData(Math.round(p.x), 0, 1, c.height).data;
+      let n = 0;
+      const y0 = Math.round(p.y);
+      for (let y = Math.max(0, y0 - 80); y < Math.min(c.height, y0 + 80); y++) if (col[y * 4 + 3]) n++;
+      return n;
+    };
+    const light = band(r.top + 150);
+    const hard = band(r.top + 400);
+    assert.ok(light > 0, 'light stroke painted');
+    assert.ok(hard > light * 1.8, 'hard ' + hard + ' vs light ' + light);
   });
 })();

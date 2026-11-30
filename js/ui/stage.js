@@ -37,6 +37,8 @@
       this.neon = false;
       this.zoom = 1;
       this.pointers = new Set(); // pointer ids currently down on the stage
+      this.touches = new Map(); // pointer id → latest client position (for pinch and pan)
+      this.pinch = null; // {startDist, startZoom, cx, cy}: content point held under the fingers
       this.gesture = false; // true while two or more fingers are down: nothing paints
       this.def = null;
       this.stroking = null;
@@ -185,6 +187,8 @@
       ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => el.addEventListener(t, (e) => {
         if (this.stroking && e.pointerId === this.stroking.id) this._endStroke(true);
         this.pointers.delete(e.pointerId);
+        this.touches.delete(e.pointerId);
+        if (this.touches.size < 2) this.pinch = null;
         if (!this.pointers.size) this.gesture = false;
       }));
     }
@@ -200,9 +204,12 @@
       if (e.isPrimary) {
         this._endStroke(true);
         this.pointers.clear();
+        this.touches.clear();
+        this.pinch = null;
         this.gesture = false;
       }
       this.pointers.add(e.pointerId);
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       // A second finger never paints. Within 150 ms it means the first touch was the start of a
       // pinch, so its marks are thrown away; later, the stroke so far is kept as one step.
       if (this.pointers.size > 1 || this.gesture) {
@@ -212,12 +219,13 @@
           if (early) this._apply(this.snapshot());
         }
         this.gesture = true;
+        this._startPinch();
         return;
       }
       if (this.tool === 'fill') return this._bucket(e.clientX, e.clientY);
       this._endStroke(true);
       const p0 = this._point(e);
-      this.stroking = { id: e.pointerId, startedAt: performance.now(), points: [p0], hue: Math.floor(Math.random() * 360), state: {}, box: { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y } };
+      this.stroking = { id: e.pointerId, startedAt: performance.now(), pen: e.pointerType === 'pen', pressure: e.pressure, points: [p0], hue: Math.floor(Math.random() * 360), state: {}, box: { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y } };
       try {
         this.inner.setPointerCapture(e.pointerId);
       } catch (err) {
@@ -227,7 +235,10 @@
     }
 
     _move(e) {
+      if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.gesture) return this._pinchMove();
       if (!this.stroking || e.pointerId !== this.stroking.id) return;
+      this.stroking.pressure = e.pressure;
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
       (evs.length ? evs : [e]).forEach((ev) => {
         const p = this._point(ev);
@@ -241,11 +252,51 @@
       });
     }
 
+    /** Two fingers down: remember the content point under their midpoint and their spread. */
+    _startPinch() {
+      if (this.touches.size < 2) return;
+      const [a, b] = [...this.touches.values()];
+      const zr = this.zoomEl.getBoundingClientRect();
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      this.pinch = {
+        startDist: Math.hypot(a.x - b.x, a.y - b.y),
+        startZoom: this.zoom,
+        cx: (mx - zr.left) / this.zoom, // content point (unzoomed px) held under the fingers
+        cy: (my - zr.top) / this.zoom,
+      };
+    }
+
+    /** Pinch zooms around the fingers; moving both fingers pans. Never paints. */
+    _pinchMove() {
+      if (this.touches.size < 2) return;
+      if (!this.pinch) this._startPinch();
+      const [a, b] = [...this.touches.values()];
+      const p = this.pinch;
+      const z = PG.Geometry.pinchZoom(p.startZoom, p.startDist, Math.hypot(a.x - b.x, a.y - b.y));
+      this._zoomKeeping(z, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, { x: p.cx, y: p.cy });
+    }
+
+    /**
+     * Sets the zoom and scrolls so the content point `content` (unzoomed px inside the picture)
+     * ends up under the client point `anchor`.
+     */
+    _zoomKeeping(z, anchor, content) {
+      this.zoom = z;
+      this._layout();
+      const zr = this.zoomEl.getBoundingClientRect();
+      this.container.scrollLeft += zr.left + content.x * z - anchor.x;
+      this.container.scrollTop += zr.top + content.y * z - anchor.y;
+      this._emit();
+    }
+
     _drawSegment() {
       const s = this.stroking;
+      // Apple Pencil: pressing harder draws a thicker line
+      const pressure = s.pen && s.pressure > 0 ? 0.4 + 0.9 * s.pressure : 1;
       s.hue = PG.Brushes.stroke(this.paintCtx, this.tool, s.points, {
         color: this.color,
-        size: this.size * SCALE,
+        size: this.size * SCALE * pressure,
         neon: this.neon,
         hueStart: s.hue,
         state: s.state,
@@ -380,11 +431,23 @@
       if (this.def) this._commit(PG.State.withBackground(this.snapshot(), bg), 'click');
     }
 
-    setZoom(z) {
-      this.zoom = PG.Geometry.clampZoom(z);
-      this._layout();
-      this._emit();
+    /**
+     * @param {number} z zoom (snapped to 25 % steps, 50–400 %)
+     * @param {{x: number, y: number}} [anchor] client point to keep still; defaults to the view centre
+     */
+    setZoom(z, anchor) {
+      const zoom = PG.Geometry.clampZoom(z);
+      const hr = this.container.getBoundingClientRect();
+      const at = anchor || { x: hr.left + hr.width / 2, y: hr.top + hr.height / 2 };
+      const zr = this.zoomEl.getBoundingClientRect();
+      if (!zr.width) {
+        this.zoom = zoom;
+        this._layout();
+        return this._emit();
+      }
+      this._zoomKeeping(zoom, at, { x: (at.x - zr.left) / this.zoom, y: (at.y - zr.top) / this.zoom });
     }
+
     zoomBy(delta) {
       this.setZoom(this.zoom + delta);
     }
