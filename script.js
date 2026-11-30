@@ -226,6 +226,7 @@
 
   function onAction(type) {
     PG.Sound.play(ACTION_SOUNDS[type] || 'click');
+    if (type === 'fill' && ++fillsThisVisit === 3) maybeHint('pinch');
     if (type === 'fill' && app.lastPointer) PG.Panels.sparkleBurst(app.lastPointer.x, app.lastPointer.y, 7);
   }
 
@@ -266,6 +267,8 @@
   let db = { available: false };
   let autosave = new PG.Autosave(db);
   let autosaveReady = false;
+  let hints = new PG.HintStore({ available: false });
+  let fillsThisVisit = 0;
   const lastSaved = new Map(); // characterId → snapshot already queued, so view-only changes don't rewrite
 
   const SIZE = PG.Stage.SIZE;
@@ -621,6 +624,12 @@
       PG.Screens.show('picker');
       PG.Sound.play('click');
     },
+    'dismiss-install': () => {
+      $('#install-banner').hidden = true;
+      saveSettings({ installHintDismissed: true });
+      PG.Sound.play('click');
+    },
+    'install-help': () => PG.GrownUps.installGuide(),
     'go-myart': () => {
       PG.Screens.show('myart');
       PG.Sound.play('click');
@@ -678,23 +687,74 @@
     PG.Screens.register('myart', { el: $('#screen-myart'), onShow: renderMyArt, onHide: freeArtUrls });
     PG.Screens.register('color', {
       el: $('#screen-color'),
-      onShow: (params) => {
-        if (params && params.entry) return openCopy(params.entry);
-        if (params && params.characterId) select(params.characterId);
+      onShow: async (params) => {
+        if (params && params.entry) await openCopy(params.entry);
+        else if (params && params.characterId) select(params.characterId);
         else if (!stage.def) select(PG.Registry.all()[0].id);
+        await maybeHint('tap-part');
       },
-      onHide: () => stage.commitStroke(), // a stroke under her finger is never lost when leaving
+      onHide: () => {
+        stage.commitStroke(); // a stroke under her finger is never lost when leaving
+        PG.Hints.hide($('#screen-color'));
+      },
     });
   }
 
   // —— boot ——
+
+  /** Grown-up settings (her name, install hint dismissed) in the progress store. */
+  async function getSettings() {
+    try {
+      return (db.available && (await db.get('progress', 'settings'))) || { id: 'settings' };
+    } catch (e) {
+      return { id: 'settings' };
+    }
+  }
+  async function saveSettings(patch) {
+    const next = { ...(await getSettings()), ...patch, id: 'settings' };
+    try {
+      if (db.available) await db.put('progress', next);
+    } catch (e) {
+      /* settings just won't persist */
+    }
+    return next;
+  }
+
+  /** Shows the Add-to-Home-Screen banner on iPad Safari until installed or dismissed. */
+  async function checkInstallHint(override) {
+    const settings = await getSettings();
+    const env = { ...PG.Install.currentEnv(), ...(override || {}), dismissed: !!settings.installHintDismissed };
+    $('#install-banner').hidden = !PG.Install.needsHint(env);
+  }
+
+  async function openGrownUps() {
+    const settings = await getSettings();
+    PG.GrownUps.open({
+      isMuted: PG.Sound.isMuted,
+      onSound: () => PG.Sound.setMuted(!PG.Sound.isMuted()),
+      onBackup: () => backupArt(),
+      onRestore: () => restoreArt(() => PG.Screens.current() === 'myart' && renderMyArt()),
+      onInstallHelp: () => PG.GrownUps.installGuide(),
+      childName: settings.childName || '',
+      onName: (name) => saveSettings({ childName: name }),
+    });
+  }
+
+  /** Wordless first-time hints (each shows at most twice). */
+  async function maybeHint(kind) {
+    if (PG.Screens.current() !== 'color' || !(await hints.shouldShow(kind))) return;
+    const r = $('#stage').getBoundingClientRect();
+    PG.Hints.show(kind, $('#screen-color'), { x: r.left + r.width / 2, y: r.top + r.height * 0.45 });
+    hints.markShown(kind);
+  }
 
   /** Opens storage; the app works without it (saving then shows a friendly message). */
   async function openStorage() {
     db = await PG.DB.openDefault();
     artStore = new PG.ArtStore(db);
     autosave = new PG.Autosave(db, { encodePaint });
-    Object.assign(window.PGApp, { artStore, db, autosave });
+    hints = new PG.HintStore(db);
+    Object.assign(window.PGApp, { artStore, db, autosave, hints });
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     return db;
   }
@@ -710,7 +770,7 @@
 
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
-    window.PGApp = { stage, app, actions, select, renderPalette, renderPicker, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt, saveArtwork };
+    window.PGApp = { stage, app, actions, select, renderPalette, renderPicker, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt, saveArtwork, checkInstallHint, openGrownUps };
     registerScreens();
     registerServiceWorker();
     window.PGApp.ready = openStorage();
@@ -718,6 +778,11 @@
       autosaveReady = true; // storage failed: painting still works, nothing to restore
     });
     PG.Home.bootSplash(window.PGApp.restored);
+    PG.Panels.holdButton($('#screen-home .gear'), 2000, () => {
+      PG.Sound.play('success');
+      openGrownUps();
+    });
+    window.PGApp.ready.then(() => checkInstallHint()).catch(() => {});
     const flushNow = () => autosave.flush();
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') flushNow();

@@ -276,6 +276,31 @@
     return { close, el: wrap };
   }
 
+  /**
+   * A button that only acts after being held down for `ms` (for grown-ups); a ring fills while held.
+   * Lifting, cancelling or sliding off before then does nothing.
+   */
+  function holdButton(el, ms, onHold) {
+    let timer = null;
+    const cancel = () => {
+      clearTimeout(timer);
+      timer = null;
+      el.classList.remove('holding');
+    };
+    el.style.setProperty('--hold-ms', ms + 'ms');
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      cancel();
+      el.classList.add('holding');
+      timer = setTimeout(() => {
+        cancel();
+        onHold();
+      }, ms);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => el.addEventListener(t, cancel));
+    el.addEventListener('contextmenu', (e) => e.preventDefault()); // iPad long-press menu
+  }
+
   /** @returns {boolean} true while a dialog or the Home screen covers the stage */
   function anyOverlayOpen() {
     return modalStack.length > 0 || !!document.querySelector('.modal, #home.open');
@@ -304,5 +329,5 @@
     }
   }
 
-  PG.Panels = { h, fillCss, thumbnail, thumb: cachedThumb, renderGallery, renderPalette, renderTools, toast, modal, anyOverlayOpen, whenNoModal, sparkleBurst, icon, TOOLS };
+  PG.Panels = { h, fillCss, thumbnail, thumb: cachedThumb, holdButton, renderGallery, renderPalette, renderTools, toast, modal, anyOverlayOpen, whenNoModal, sparkleBurst, icon, TOOLS };
 })(typeof window !== 'undefined' ? window : globalThis);

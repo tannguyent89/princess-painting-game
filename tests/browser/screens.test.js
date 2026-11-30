@@ -268,4 +268,79 @@
     assert.ok(w.PGApp.stage.sessionId.startsWith('art:'));
     assert.ok(d.querySelector('#screen-color .copy-badge:not([hidden])'), '🖼 badge shown');
   });
+
+  // —— Phase 2a Task 5: grown-up corner, hints, install banner ——
+
+  function holdOn(w, el, type) {
+    const r = el.getBoundingClientRect();
+    el.dispatchEvent(new w.PointerEvent(type, { clientX: r.left + 10, clientY: r.top + 10, pointerId: 31, bubbles: true, isPrimary: true, button: 0, buttons: type === 'pointerdown' ? 1 : 0 }));
+  }
+
+  test('grown-up corner needs a full 2-second hold', async () => {
+    const { w, d } = await openApp(1180, 820);
+    const gear = d.querySelector('#screen-home .gear');
+    assert.ok(gear, 'gear on Home');
+    assert.ok(rectOk(gear, 56, 56), 'gear is finger-sized');
+    holdOn(w, gear, 'pointerdown');
+    await sleep(500);
+    holdOn(w, gear, 'pointerup');
+    await sleep(1800);
+    assert.equal(d.querySelectorAll('.modal').length, 0, 'short tap does nothing');
+    holdOn(w, gear, 'pointerdown');
+    await sleep(1500);
+    holdOn(w, gear, 'pointerleave');
+    await sleep(800);
+    assert.equal(d.querySelectorAll('.modal').length, 0, 'sliding off cancels');
+    holdOn(w, gear, 'pointerdown');
+    await sleep(2150);
+    holdOn(w, gear, 'pointerup');
+    const m = d.querySelector('.modal.grownups');
+    assert.ok(m, 'corner opens after 2 s');
+    for (const k of ['sound', 'backup', 'restore', 'install']) assert.ok(m.querySelector('[data-grownup="' + k + '"]'), k + ' present');
+    assert.ok(m.querySelector('input[name="childName"]'), 'name field');
+    const before = w.PG.Sound.isMuted();
+    m.querySelector('[data-grownup="sound"]').click();
+    assert.equal(w.PG.Sound.isMuted(), !before, 'sound toggles');
+    w.PG.Sound.setMuted(before);
+  });
+
+  test('first coloring visit shows the tap hint, then never more than twice', async () => {
+    const { w, d } = await openApp(1180, 820);
+    try {
+      await w.PGApp.db.delete('progress', 'hints');
+    } catch (e) {
+      /* none yet */
+    }
+    w.PGApp.hints.counts = null;
+    const visit = async () => {
+      await w.PG.Screens.show('home');
+      await w.PG.Screens.show('color', { characterId: 'luna' });
+      await sleep(150);
+      return !!d.querySelector('.hint.hint-tap-part');
+    };
+    assert.equal(await visit(), true, 'first visit');
+    assert.equal(await visit(), true, 'second visit');
+    assert.equal(await visit(), false, 'third visit: no hint');
+  });
+
+  test('install banner can be dismissed for good', async () => {
+    const env = { ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15', maxTouchPoints: 5, standalone: false, displayModeStandalone: false };
+    let { w, d } = await openApp(1180, 820);
+    try {
+      await w.PGApp.db.delete('progress', 'settings');
+    } catch (e) {
+      /* none yet */
+    }
+    await w.PGApp.checkInstallHint(env);
+    const banner = d.querySelector('#install-banner');
+    assert.ok(banner && !banner.hidden, 'banner shown');
+    banner.querySelector('[data-action="dismiss-install"]').click();
+    await sleep(100);
+    assert.ok(banner.hidden, 'banner hidden');
+    document.getElementById('fixtures').innerHTML = '';
+    ({ w, d } = await openApp(1180, 820));
+    await w.PGApp.checkInstallHint(env);
+    assert.ok(d.querySelector('#install-banner').hidden, 'stays dismissed after reload');
+    await w.PGApp.db.delete('progress', 'settings');
+  });
 })();

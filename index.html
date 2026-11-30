@@ -60,6 +60,13 @@
       <button class="tile tile-challenge" data-action="challenge"><span class="tile-icon">🏆</span><span class="tile-label">Challenge</span></button>
       <button class="tile tile-art" data-action="go-myart"><span class="tile-icon">🖼️</span><span class="tile-label">My Art</span></button>
     </div>
+    <div id="install-banner" class="install-banner" hidden>
+      <span class="guide-icon">🧭</span><span>➜</span><span class="guide-icon">⬆️</span><span>➜</span><span class="guide-icon">➕</span>
+      <span class="install-text">Add to Home Screen</span>
+      <button class="icon-btn big-icon" data-action="install-help" aria-label="How to add to Home Screen">❔</button>
+      <button class="icon-btn big-icon" data-action="dismiss-install" aria-label="Hide">✖</button>
+    </div>
+    <button class="gear" aria-label="Grown-ups (hold 2 seconds)">⚙️</button>
   </section>
 
   <!-- PICKER: choose a character -->
@@ -152,6 +159,8 @@
   <script src="js/core/challenge.js"></script>
   <script src="js/core/geometry.js"></script>
   <script src="js/core/backgrounds.js"></script>
+  <script src="js/core/install.js"></script>
+  <script src="js/core/hints.js"></script>
   <script src="js/core/paint.js"></script>
   <!-- characters -->
   <script src="assets/characters/luna.js"></script>
@@ -173,6 +182,8 @@
   <script src="js/ui/home.js"></script>
   <script src="js/ui/colorscreen.js"></script>
   <script src="js/ui/myart.js"></script>
+  <script src="js/ui/grownups.js"></script>
+  <script src="js/ui/hints.js"></script>
   <script src="js/ui/exporter.js"></script>
   <script src="script.js"></script>
 </body>
