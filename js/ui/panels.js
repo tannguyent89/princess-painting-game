@@ -298,6 +298,14 @@
       }, ms);
     });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => el.addEventListener(t, cancel));
+    // iPad keeps a touch captured by the element it started on, so pointerleave only comes on lift:
+    // cancel as soon as the finger moves off the button
+    el.addEventListener('pointermove', (e) => {
+      if (!timer) return;
+      const r = el.getBoundingClientRect();
+      const slop = 12;
+      if (e.clientX < r.left - slop || e.clientX > r.right + slop || e.clientY < r.top - slop || e.clientY > r.bottom + slop) cancel();
+    });
     el.addEventListener('contextmenu', (e) => e.preventDefault()); // iPad long-press menu
   }
 

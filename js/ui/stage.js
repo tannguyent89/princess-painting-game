@@ -39,6 +39,7 @@
       this.pointers = new Set(); // pointer ids currently down on the stage
       this.touches = new Map(); // pointer id → latest client position (for pinch and pan)
       this.pinch = null; // {startDist, startZoom, cx, cy}: content point held under the fingers
+      this.pendingFill = null; // {id, x, y}: a bucket tap waits for the finger to lift (it may become a pinch)
       this.gesture = false; // true while two or more fingers are down: nothing paints
       this.def = null;
       this.stroking = null;
@@ -46,6 +47,7 @@
       container.classList.add('stage-host');
       container.style.display = 'flex';
       container.style.overflow = 'auto';
+      container.style.touchAction = 'none'; // the whole canvas area belongs to the game's own pinch/pan
 
       this.zoomEl = document.createElement('div');
       this.zoomEl.className = 'stage-zoom';
@@ -188,14 +190,22 @@
     // —— pointer input ——
 
     _bindPointer() {
-      const el = this.inner;
+      // listen on the whole canvas area (not just the picture), so a second finger landing on the
+      // grey border beside the picture still starts a pinch
+      const el = this.container;
       el.addEventListener('pointerdown', (e) => this._down(e));
       el.addEventListener('pointermove', (e) => this._move(e));
       ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => el.addEventListener(t, (e) => {
         if (this.stroking && e.pointerId === this.stroking.id) this._endStroke(true);
+        // a bucket tap fills on lift, unless the touch turned into a pinch
+        const fill = this.pendingFill;
+        if (fill && fill.id === e.pointerId) {
+          this.pendingFill = null;
+          if (t === 'pointerup' && !this.gesture) this._bucket(fill.x, fill.y);
+        }
+        const wasTouch = this.touches.delete(e.pointerId);
         this.pointers.delete(e.pointerId);
-        this.touches.delete(e.pointerId);
-        if (this.touches.size < 2) this.pinch = null;
+        if (wasTouch) this.pinch = null; // the remaining fingers start a fresh pinch on their next move
         if (!this.pointers.size) this.gesture = false;
       }));
     }
@@ -213,6 +223,7 @@
         this.pointers.clear();
         this.touches.clear();
         this.pinch = null;
+        this.pendingFill = null;
         this.gesture = false;
       }
       this.pointers.add(e.pointerId);
@@ -226,15 +237,20 @@
           if (early) this._apply(this.snapshot());
         }
         this.gesture = true;
+        this.pendingFill = null;
         this._startPinch();
         return;
       }
-      if (this.tool === 'fill') return this._bucket(e.clientX, e.clientY);
+      if (!this.inner.contains(e.target)) return; // one finger on the grey border: nothing to paint
+      if (this.tool === 'fill') {
+        this.pendingFill = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        return;
+      }
       this._endStroke(true);
       const p0 = this._point(e);
       this.stroking = { id: e.pointerId, startedAt: performance.now(), pen: e.pointerType === 'pen', pressure: e.pressure, points: [p0], hue: Math.floor(Math.random() * 360), state: {}, box: { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y } };
       try {
-        this.inner.setPointerCapture(e.pointerId);
+        this.container.setPointerCapture(e.pointerId);
       } catch (err) {
         /* synthetic or already-released pointers cannot be captured; strokes still work */
       }

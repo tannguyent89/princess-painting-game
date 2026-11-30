@@ -522,4 +522,68 @@
     assert.ok(light > 0, 'light stroke painted');
     assert.ok(hard > light * 1.8, 'hard ' + hard + ' vs light ' + light);
   });
+
+  // —— Phase 2a final review fixes ——
+
+  test('pinching with the fill bucket never colors a part', () => {
+    const { stage } = makeStage();
+    stage.setTool('fill');
+    stage.setColor('#ff0000');
+    const p = pointIn(stage, 'luna-top-corset');
+    const inner = stage.layers().paint.parentNode;
+    fireId('pointerdown', p.x, p.y, 7);
+    fireId('pointerdown', p.x + 60, p.y + 40, 8);
+    fireId('pointermove', p.x - 40, p.y, 7, inner);
+    fireId('pointermove', p.x + 100, p.y + 40, 8, inner);
+    fireId('pointerup', p.x - 40, p.y, 7, inner);
+    fireId('pointerup', p.x + 100, p.y + 40, 8, inner);
+    assert.deepEqual(Object.keys(stage.snapshot().fills), [], 'no stray fill');
+    assert.equal(stage.canUndo(), false);
+    stage.setZoom(1); // the pinch zoomed in: find the part again at its new place
+    const q = pointIn(stage, 'luna-top-corset');
+    fireId('pointerdown', q.x, q.y, 7);
+    fireId('pointerup', q.x, q.y, 7, inner);
+    assert.equal(stage.snapshot().fills['luna-top-corset'], '#ff0000', 'a single tap still fills');
+  });
+
+  test('lifting one of three fingers keeps the zoom steady', () => {
+    const { stage } = makeStage();
+    stage.setTool('brush');
+    const r = stage.layers().paint.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    fireId('pointerdown', cx - 50, cy, 7);
+    fireId('pointerdown', cx + 50, cy, 8);
+    fireId('pointermove', cx - 80, cy, 7, inner);
+    fireId('pointermove', cx + 80, cy, 8, inner);
+    fireId('pointerdown', cx + 80, cy + 150, 9);
+    const before = stage.getZoom();
+    fireId('pointerup', cx - 80, cy, 7, inner);
+    fireId('pointermove', cx + 80, cy, 8, inner); // fingers 8 and 9 haven't moved
+    assert.ok(Math.abs(stage.getZoom() - before) < 0.02, 'zoom jumped from ' + before + ' to ' + stage.getZoom());
+    fireId('pointerup', cx + 80, cy, 8, inner);
+    fireId('pointerup', cx + 80, cy + 150, 9, inner);
+  });
+
+  test('a second finger beside the picture still starts a pinch', () => {
+    const { stage, el } = makeStage(luna(), 800, 600);
+    stage.setTool('brush');
+    stage.setSize(10);
+    const r = stage.layers().paint.getBoundingClientRect();
+    const host = el.getBoundingClientRect();
+    const inner = stage.layers().paint.parentNode;
+    assert.ok(r.left - host.left > 120, 'grey margin beside the picture');
+    fireId('pointerdown', r.left + 60, r.top + 300, 7);
+    fireId('pointermove', r.left + 80, r.top + 300, 7, inner);
+    const grey = { x: host.left + 40, y: r.top + 300 };
+    assert.equal(document.elementFromPoint(grey.x, grey.y).closest('.stage-inner'), null, 'finger lands off the picture');
+    fireId('pointerdown', grey.x, grey.y, 8);
+    assert.equal(stage.gesture, true, 'pinch started');
+    fireId('pointermove', r.left + 200, r.top + 300, 7, inner);
+    fireId('pointerup', r.left + 200, r.top + 300, 7, inner);
+    fireId('pointerup', grey.x, grey.y, 8, el);
+    stage.undo();
+    assert.equal(stage.canUndo(), false);
+  });
 })();

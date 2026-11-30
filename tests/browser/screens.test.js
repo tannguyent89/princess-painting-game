@@ -291,8 +291,19 @@
     holdOn(w, gear, 'pointerleave');
     await sleep(800);
     assert.equal(d.querySelectorAll('.modal').length, 0, 'sliding off cancels');
+    // iPad keeps a touch captured by the element it started on: no pointerleave until lift,
+    // only pointermove with coordinates outside the gear
+    holdOn(w, gear, 'pointerdown');
+    await sleep(500);
+    const gr = gear.getBoundingClientRect();
+    gear.dispatchEvent(new w.PointerEvent('pointermove', { clientX: gr.left - 120, clientY: gr.top - 120, pointerId: 31, bubbles: true, isPrimary: true, buttons: 1 }));
+    await sleep(1800);
+    assert.equal(d.querySelectorAll('.modal').length, 0, 'dragging the finger away cancels');
+    holdOn(w, gear, 'pointerup');
     holdOn(w, gear, 'pointerdown');
     await sleep(2150);
+    // background tabs throttle the app's timer separately from this test's: poll briefly
+    for (let i = 0; i < 30 && !d.querySelector('.modal.grownups'); i++) await sleep(100);
     holdOn(w, gear, 'pointerup');
     const m = d.querySelector('.modal.grownups');
     assert.ok(m, 'corner opens after 2 s');
