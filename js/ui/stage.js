@@ -101,6 +101,7 @@
       const snap = this.snapshot();
       return {
         characterId: this.def && this.def.id,
+        sessionId: this.sessionId,
         completion: this.def ? PG.State.completion(snap, this.regions) : 0,
         canUndo: this.canUndo(),
         canRedo: this.canRedo(),
@@ -113,14 +114,20 @@
     }
 
     get history() {
-      return this.sessions.get(this.def.id).history;
+      return this.sessions.get(this.sessionId).history;
     }
 
     /**
      * Shows a character, restoring its session (fills, paint, background, undo stack).
      * @param {object} def CharacterDef
      */
-    load(def) {
+    /**
+     * @param {object} def CharacterDef
+     * @param {string} [sessionId] whose picture to show: the character's own (default) or
+     *        'art:<entryId>' for a saved picture's editing copy
+     */
+    load(def, sessionId = def.id) {
+      this.sessionId = sessionId;
       this._endStroke(false);
       this.def = def;
       this.regions = PG.Registry.regions(def);
@@ -417,9 +424,9 @@
     seed(characterId, snap, opts = {}) {
       const history = this.sessions.get(characterId).history;
       // never replace work the player has already started this session
-      if (opts.onlyIfUntouched && (history.canUndo() || history.canRedo() || (this.stroking && this.def && this.def.id === characterId))) return false;
+      if (opts.onlyIfUntouched && (history.canUndo() || history.canRedo() || (this.stroking && this.sessionId === characterId))) return false;
       history.reset(snap);
-      if (this.def && this.def.id === characterId) {
+      if (this.def && this.sessionId === characterId) {
         this._apply(snap);
         this._emit();
       }
@@ -461,7 +468,7 @@
      * @returns {Promise<void>}
      */
     async restore(state) {
-      const id = this.def.id; // the character this restore belongs to, even if the user switches meanwhile
+      const id = this.sessionId; // the session this restore belongs to, even if the user switches meanwhile
       let paint = null;
       if (state.paint) {
         const img = new Image();
@@ -485,7 +492,7 @@
         c.width = c.height = 0;
       }
       const snap = { fills: { ...(state.fills || {}) }, background: state.background || 'white', paint };
-      if (this.def && this.def.id === id) this._commit(snap, 'fill');
+      if (this.def && this.sessionId === id) this._commit(snap, 'fill');
       else this.sessions.get(id).history.push(snap);
     }
 

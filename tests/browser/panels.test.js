@@ -193,7 +193,7 @@
   test('challenge result waits for an open dialog', async () => {
     const { w, d } = await appFrame();
     w.PGApp.actions.challenge();
-    w.PGApp.actions.gallery();
+    w.PGApp.actions.more();
     await sleep(50);
     w.PGApp.actions['finish-challenge']();
     assert.equal(d.querySelectorAll('.modal').length, 1, 'only the gallery');
@@ -259,20 +259,8 @@
     await w.PGApp.db.clear('autosave');
   });
 
-  test('opening a saved picture keeps the current work in My Art first', async () => {
-    const { w } = await appFrame();
-    await w.PGApp.restored;
-    await w.PGApp.db.clear('art');
-    w.PGApp.select('luna');
-    w.PGApp.stage.applyTheme({ hair: '#00aa00' });
-    await w.PGApp.openEntry({ characterId: 'luna', characterName: 'Luna', state: { fills: { 'luna-hair-back': '#0000ff' }, background: 'white', paint: null } });
-    const art = await w.PGApp.artStore.list();
-    assert.equal(art.length, 1, 'previous work saved');
-    assert.equal(art[0].state.fills['luna-hair-back'], '#00aa00');
-    assert.equal(w.PGApp.stage.snapshot().fills['luna-hair-back'], '#0000ff', 'saved picture opened');
-    await w.PGApp.db.clear('art');
-    await w.PGApp.db.clear('autosave');
-  });
+  // (phase 1 "keep current work first" test retired: phase 2a opens saved pictures as a separate
+  //  editing copy — see screens.test.js "opening a saved picture edits a copy…")
 
   test('just looking at a character writes no blank autosave', async () => {
     const { w } = await appFrame();
@@ -308,11 +296,11 @@
     await w.PGApp.ready;
     await w.PGApp.db.clear('art');
     await w.PGApp.db.put('art', { id: 'broken', characterId: 'luna', characterName: 'Luna', createdAt: new Date().toISOString() });
-    w.PGApp.actions.gallery();
+    await w.PG.Screens.show('myart');
     await sleep(300);
-    const grid = d.querySelector('.saved-grid');
-    assert.ok(!grid.textContent.includes('Loading'), 'gallery rendered');
-    assert.equal(grid.querySelectorAll('.saved').length, 1, 'damaged card shown with a placeholder so it can be deleted');
+    const grid = d.querySelector('#myart-grid');
+    assert.equal(grid.querySelectorAll('.art-card').length, 1, 'damaged card shown with a placeholder so it can be deleted');
+    assert.ok(grid.querySelector('.saved-missing'), 'placeholder');
     await w.PGApp.db.clear('art');
   });
 

@@ -60,9 +60,9 @@ test('restore drops fills for unknown regions', async () => {
   const { PG, db, auto } = await setup();
   await db.put('autosave', { id: 'luna', fills: { 'luna-hair-back': '#ff0000', 'luna-ghost-x': '#00ff00' }, background: 'stars', paint: null, strokeColors: ['#123456'], savedAt: 'x' });
   const out = await auto.restoreAll(PG.Registry, async () => null);
-  assert.deepEqual(out.luna.fills, { 'luna-hair-back': '#ff0000' });
-  assert.equal(out.luna.background, 'stars');
-  assert.deepEqual(out.luna.strokeColors, [], 'no paint → no stroke colors');
+  assert.deepEqual(out.luna.snapshot.fills, { 'luna-hair-back': '#ff0000' });
+  assert.equal(out.luna.snapshot.background, 'stars');
+  assert.deepEqual(out.luna.snapshot.strokeColors, [], 'no paint → no stroke colors');
 });
 
 test('restore skips unknown characters and decodes paint', async () => {
@@ -71,16 +71,16 @@ test('restore skips unknown characters and decodes paint', async () => {
   await db.put('autosave', { id: 'luna', fills: {}, background: 'white', paint: new Blob(['png']), strokeColors: ['#aa0000'], savedAt: 'x' });
   const out = await auto.restoreAll(PG.Registry, async (blob) => ({ kind: 'full', depth: 0, data: blob.size }));
   assert.deepEqual(Object.keys(out), ['luna']);
-  assert.equal(out.luna.paint.data, 3);
-  assert.deepEqual(out.luna.strokeColors, ['#aa0000']);
+  assert.equal(out.luna.snapshot.paint.data, 3);
+  assert.deepEqual(out.luna.snapshot.strokeColors, ['#aa0000']);
 });
 
 test('a paint that fails to decode restores without paint', async () => {
   const { PG, db, auto } = await setup();
   await db.put('autosave', { id: 'luna', fills: { 'luna-hair-back': '#ff0000' }, background: 'white', paint: new Blob(['bad']), strokeColors: ['#aa0000'], savedAt: 'x' });
   const out = await auto.restoreAll(PG.Registry, async () => { throw new Error('bad png'); });
-  assert.equal(out.luna.paint, null);
-  assert.equal(out.luna.fills['luna-hair-back'], '#ff0000');
+  assert.equal(out.luna.snapshot.paint, null);
+  assert.equal(out.luna.snapshot.fills['luna-hair-back'], '#ff0000');
 });
 
 test('autosave with no db is a no-op', async () => {
@@ -132,4 +132,23 @@ test('writes for one character land in order', async () => {
   release();
   await Promise.all([first, second]);
   assert.equal((await db.get('autosave', 'luna')).fills['luna-hair-back'], '#000002', 'newest change wins');
+});
+
+test('records are keyed by session and carry the character id', async () => {
+  const { PG, db, auto } = await setup();
+  auto.schedule('art:e1', snapWith(PG, { 'luna-hair-back': '#123456' }), 'luna');
+  await auto.flush();
+  const rec = await db.get('autosave', 'art:e1');
+  assert.equal(rec.characterId, 'luna');
+  const out = await auto.restoreAll(PG.Registry, async () => null);
+  assert.equal(out['art:e1'].characterId, 'luna');
+  assert.equal(out['art:e1'].snapshot.fills['luna-hair-back'], '#123456');
+});
+
+test('old records without characterId still restore by id', async () => {
+  const { PG, db, auto } = await setup();
+  await db.put('autosave', { id: 'luna', fills: { 'luna-hair-back': '#00ff00' }, background: 'white', paint: null, strokeColors: [], savedAt: 'x' });
+  const out = await auto.restoreAll(PG.Registry, async () => null);
+  assert.equal(out.luna.characterId, 'luna');
+  assert.equal(out.luna.snapshot.fills['luna-hair-back'], '#00ff00');
 });

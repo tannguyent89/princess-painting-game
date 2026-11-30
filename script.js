@@ -172,16 +172,21 @@
 
   // —— character selection ——
 
-  /** Loads a character onto the stage and updates the shell. */
-  function select(id) {
+  /**
+   * Loads a character onto the stage and updates the shell.
+   * @param {string} id character id
+   * @param {string} [sessionId] 'art:<entryId>' to edit a saved picture's copy; defaults to the character's own picture
+   */
+  function select(id, sessionId = id) {
     const def = PG.Registry.byId(id);
     if (!def) return;
-    if (app.challenge && app.challenge.characterId !== id) {
+    if (app.challenge && (app.challenge.characterId !== id || sessionId !== id)) {
       endChallenge();
       PG.Panels.toast('Challenge ended — you switched characters', 'info');
     }
     app.characterId = id;
-    stage.load(def);
+    stage.load(def, sessionId);
+    $('.copy-badge').hidden = !sessionId.startsWith('art:');
     $('#char-name').textContent = def.name;
     $('#char-role').textContent = def.role;
     renderStrip();
@@ -207,13 +212,13 @@
       PG.Sound.play('tada');
       PG.Panels.toast('Fully colored! Amazing work ✦', 'success');
     } else if (pct < 100) app.celebrated.delete(info.characterId);
-    if (autosaveReady && info.characterId) {
+    if (autosaveReady && info.sessionId) {
       const snap = stage.snapshot();
       // just looking at a character must not write a blank save (it would block a backup restore)
-      const touched = stage.history.canUndo() || lastSaved.has(info.characterId);
-      if (touched && lastSaved.get(info.characterId) !== snap) {
-        lastSaved.set(info.characterId, snap);
-        autosave.schedule(info.characterId, snap);
+      const touched = stage.history.canUndo() || lastSaved.has(info.sessionId);
+      if (touched && lastSaved.get(info.sessionId) !== snap) {
+        lastSaved.set(info.sessionId, snap);
+        autosave.schedule(info.sessionId, snap, info.characterId);
       }
     }
     if (window.PGApp && window.PGApp.afterChange) window.PGApp.afterChange(info);
@@ -336,25 +341,30 @@
   /** @returns {boolean} true when a picture has any colors or brush strokes */
   const hasWork = (snap) => Object.keys(snap.fills).length > 0 || !!snap.paint;
 
-  /** Loads a saved entry onto its character as one undoable step. */
+  /** Opens a saved picture as its own editing copy; the character's own picture is never touched. */
   async function openEntry(entry) {
-    const def = PG.Registry.byId(entry.characterId);
-    if (!def) return PG.Panels.toast(MISSING, 'error');
-    select(entry.characterId);
-    // never lose what she was coloring: keep it in My Art before opening the saved picture
-    if (hasWork(stage.snapshot()) && artStore.available) {
+    if (!PG.Registry.byId(entry.characterId)) return PG.Panels.toast(MISSING, 'error');
+    await PG.Screens.show('color', { entry });
+  }
+
+  /** Shows the editing copy of a saved picture, creating it from the saved state the first time. */
+  async function openCopy(entry) {
+    const sid = 'art:' + entry.id;
+    select(entry.characterId, sid);
+    const history = stage.sessions.get(sid).history;
+    const fresh = !history.canUndo() && !history.canRedo() && !hasWork(history.current());
+    if (!fresh) return; // continue where she left off (this session or from autosave)
+    const state = entry.state || {};
+    const base = { ...PG.State.empty(), fills: { ...(state.fills || {}) }, background: state.background || 'white' };
+    if (state.paint) {
       try {
-        const res = await artStore.save(await PG.Exporter.entry(stage, def));
-        if (res.ok) PG.Panels.toast('Your ' + def.name + ' was kept in My Gallery ✦', 'info');
-      } catch (e) {
-        /* keep going: opening still works, the live picture is just replaced as an undo step */
+        const blob = state.paint instanceof Blob ? state.paint : await (await fetch(state.paint)).blob();
+        base.paint = await decodePaint(blob);
+      } catch (err) {
+        PG.Panels.toast("Oops! That picture couldn't be opened", 'error');
       }
     }
-    try {
-      await stage.restore(entry.state);
-    } catch (err) {
-      PG.Panels.toast("Oops! That picture couldn't be opened", 'error');
-    }
+    stage.seed(sid, base);
   }
 
   /** Downloads a saved artwork without touching the canvas the player is working on. */
@@ -443,56 +453,63 @@
     input.click();
   }
 
-  function showGallery() {
-    const h = PG.Panels.h;
-    const grid = h('div', { class: 'saved-grid' }, h('p', { class: 'empty' }, 'Loading…'));
-    let urls = [];
-    const freeUrls = () => {
-      urls.forEach((u) => URL.revokeObjectURL(u));
-      urls = [];
-    };
-    const thumbUrl = (blob) => {
-      const u = URL.createObjectURL(blob);
-      urls.push(u);
-      return u;
-    };
-    const render = async () => {
-      if (!artStore.available) {
-        grid.replaceChildren(h('p', { class: 'empty' }, PG.ArtStore.MESSAGES.unavailable));
-        return;
-      }
-      const entries = await artStore.list();
-      freeUrls();
-      if (!entries.length) {
-        grid.replaceChildren(h('p', { class: 'empty' }, 'No saved artworks yet — tap Save to keep your creations!'));
-        return;
-      }
-      grid.replaceChildren(...entries.map((e) => h('figure', { class: 'saved' },
-        e.thumb instanceof Blob
-          ? h('img', { src: thumbUrl(e.thumb), alt: (e.characterName || 'Saved') + ' artwork' })
-          : h('div', { class: 'saved-missing', role: 'img', 'aria-label': 'Picture unavailable' }, '🖼️'),
-        h('figcaption', {}, h('strong', {}, e.characterName || 'Saved picture'), h('small', {}, e.createdAt ? new Date(e.createdAt).toLocaleString() : '')),
-        h('div', { class: 'saved-actions' },
-          h('button', { class: 'btn small primary', onclick: async () => { m.close(); await openEntry(e); PG.Panels.toast('Opened ' + e.characterName, 'success'); } }, 'Open'),
-          h('button', { class: 'btn small', onclick: () => downloadEntry(e) }, 'Download'),
-          h('button', { class: 'btn small', 'aria-label': 'Delete', onclick: async () => {
-            if (await artStore.remove(e.id)) PG.Sound.play('click');
-            else PG.Panels.toast("Couldn't delete that picture", 'error');
-            render();
-          } }, '🗑')))));
-    };
-    render();
-    const m = PG.Panels.modal({
-      title: 'My Gallery ✦',
-      body: grid,
-      actions: [
-        { label: '💾 Back up my art', onClick: () => { backupArt(); return false; } },
-        { label: '📂 Restore', onClick: () => { restoreArt(render); return false; } },
-        { label: 'Close' },
-      ],
-      onClose: freeUrls,
+  let artUrls = [];
+  function freeArtUrls() {
+    artUrls.forEach((u) => URL.revokeObjectURL(u));
+    artUrls = [];
+  }
+
+  /** My Art screen: newest first; tap to keep coloring, ⬇ to download, 🗑 (with ✖/✔) to delete. */
+  async function renderMyArt() {
+    const entries = artStore.available ? await artStore.list() : [];
+    freeArtUrls();
+    PG.MyArt.render($('#myart-grid'), {
+      entries,
+      available: artStore.available,
+      urlFor: (blob) => {
+        const u = URL.createObjectURL(blob);
+        artUrls.push(u);
+        return u;
+      },
+      onOpen: (e) => {
+        PG.Sound.play('success');
+        openEntry(e);
+      },
+      onDownload: (e) => downloadEntry(e),
+      onDelete: (e) => confirmDeleteArt(e),
     });
-    m.el.classList.add('modal-wide');
+  }
+
+  function confirmDeleteArt(entry) {
+    const h = PG.Panels.h;
+    const body = h('div', { class: 'confirm-pic' }, entry.thumb instanceof Blob ? h('img', { src: URL.createObjectURL(entry.thumb), alt: '' }) : '🖼️', h('span', { class: 'confirm-arrow' }, '➜'), h('span', {}, '🗑'));
+    PG.Panels.modal({
+      title: '🗑',
+      body,
+      actions: [
+        { label: '✖', kind: 'no' },
+        { label: '✔', kind: 'yes', onClick: () => { deleteArt(entry); } },
+      ],
+    });
+  }
+
+  /** Deletes a saved picture and its editing copy (session + autosave). */
+  async function deleteArt(entry) {
+    const sid = 'art:' + entry.id;
+    const ok = await artStore.remove(entry.id);
+    if (!ok) PG.Panels.toast("Couldn't delete that picture", 'error');
+    else {
+      PG.Sound.play('click');
+      stage.sessions.clear(sid);
+      lastSaved.delete(sid);
+      try {
+        await autosave.flush();
+        await db.delete('autosave', sid);
+      } catch (e) {
+        /* nothing to remove */
+      }
+    }
+    if (PG.Screens.current() === 'myart') renderMyArt();
   }
 
   // —— challenge mode ——
@@ -605,7 +622,7 @@
       PG.Sound.play('click');
     },
     'go-myart': () => {
-      showGallery(); // the My Art screen replaces this in Task 4
+      PG.Screens.show('myart');
       PG.Sound.play('click');
     },
     mute: () => {
@@ -623,20 +640,12 @@
     undo: () => stage.undo(),
     redo: () => stage.redo(),
     clear: () => stage.clearPaint(),
-    'apply-theme': () => {
-      const t = PG.Colors.THEMES.find((x) => x.id === $('#theme-select').value);
-      if (t) stage.applyTheme(t.map);
-    },
     'random-colors': () => stage.randomize(),
     prev: () => select(PG.Registry.neighbor(app.characterId, -1).id),
     next: () => select(PG.Registry.neighbor(app.characterId, 1).id),
     reset: () => confirmReset(),
     save: () => saveArtwork(),
     download: () => downloadArtwork(),
-    gallery: () => {
-      showGallery();
-      PG.Sound.play('click');
-    },
     challenge: () => startChallenge(),
     'finish-challenge': () => finishChallenge(),
     'exit-challenge': () => {
@@ -666,9 +675,11 @@
   function registerScreens() {
     PG.Screens.register('home', { el: $('#screen-home') });
     PG.Screens.register('picker', { el: $('#screen-picker'), onShow: renderPicker });
+    PG.Screens.register('myart', { el: $('#screen-myart'), onShow: renderMyArt, onHide: freeArtUrls });
     PG.Screens.register('color', {
       el: $('#screen-color'),
       onShow: (params) => {
+        if (params && params.entry) return openCopy(params.entry);
         if (params && params.characterId) select(params.characterId);
         else if (!stage.def) select(PG.Registry.all()[0].id);
       },
@@ -691,15 +702,15 @@
   /** Brings back every character's last picture, then starts autosaving changes. */
   async function restoreWork() {
     const restored = await autosave.restoreAll(PG.Registry, decodePaint);
-    for (const [id, snap] of Object.entries(restored)) {
-      if (stage.seed(id, snap, { onlyIfUntouched: true })) lastSaved.set(id, stage.sessions.get(id).history.current());
+    for (const [sid, { snapshot }] of Object.entries(restored)) {
+      if (stage.seed(sid, snapshot, { onlyIfUntouched: true })) lastSaved.set(sid, stage.sessions.get(sid).history.current());
     }
     autosaveReady = true;
   }
 
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
-    window.PGApp = { stage, app, actions, select, renderPalette, renderPicker, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt };
+    window.PGApp = { stage, app, actions, select, renderPalette, renderPicker, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt, saveArtwork };
     registerScreens();
     registerServiceWorker();
     window.PGApp.ready = openStorage();

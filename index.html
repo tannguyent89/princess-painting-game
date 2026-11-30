@@ -71,6 +71,15 @@
     <div id="picker" class="picker"></div>
   </section>
 
+  <!-- MY ART: her saved pictures -->
+  <section class="screen" id="screen-myart" aria-label="My Art">
+    <header class="screen-head">
+      <button class="icon-btn big-icon" data-action="home" aria-label="Home"><svg class="icon"><use href="#i-home"/></svg></button>
+      <h2 class="screen-title">🖼️</h2>
+    </header>
+    <div id="myart-grid" class="art-grid"></div>
+  </section>
+
   <!-- COLOR: the painting screen -->
   <section class="screen" id="screen-color" aria-label="Coloring">
     <div class="cs" id="app">
@@ -79,6 +88,7 @@
         <button class="icon-btn big-icon" data-action="home" aria-label="Home"><svg class="icon"><use href="#i-home"/></svg></button>
         <div class="meter" id="meter" role="img" aria-label="0 of 3 stars"><span class="star">★</span><span class="star">★</span><span class="star">★</span></div>
         <div class="char-title"><strong id="char-name">—</strong><small id="char-role"></small></div>
+        <span class="copy-badge" hidden title="A saved picture">🖼️</span>
         <button class="btn primary save-btn" data-action="save" aria-label="Save"><svg class="icon"><use href="#i-save"/></svg><span class="lbl">Save</span></button>
       </header>
 
@@ -162,6 +172,7 @@
   <script src="js/ui/screens.js"></script>
   <script src="js/ui/home.js"></script>
   <script src="js/ui/colorscreen.js"></script>
+  <script src="js/ui/myart.js"></script>
   <script src="js/ui/exporter.js"></script>
   <script src="script.js"></script>
 </body>

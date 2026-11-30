@@ -49,30 +49,37 @@
       return this.encoded.get(snap.paint);
     }
 
-    /** Queues a save for this character, replacing any earlier pending one. */
-    schedule(characterId, snap) {
+    /**
+     * Queues a save for one editing session, replacing any earlier pending one.
+     * @param {string} sessionId a character id, or 'art:<entryId>' for a saved picture's editing copy
+     * @param {object} snap Snapshot
+     * @param {string} [characterId] defaults to sessionId
+     */
+    schedule(sessionId, snap, characterId) {
       if (!this.enabled) return;
       this._encode(snap); // start the slow part now
-      this.pending.set(characterId, snap);
-      if (this.timers.has(characterId)) this.clearTimer(this.timers.get(characterId));
-      this.timers.set(characterId, this.setTimer(() => this._write(characterId), this.delayMs));
+      this.pending.set(sessionId, { snap, characterId: characterId || sessionId });
+      if (this.timers.has(sessionId)) this.clearTimer(this.timers.get(sessionId));
+      this.timers.set(sessionId, this.setTimer(() => this._write(sessionId), this.delayMs));
     }
 
-    _write(characterId) {
-      const snap = this.pending.get(characterId);
-      this.pending.delete(characterId);
-      if (this.timers.has(characterId)) this.clearTimer(this.timers.get(characterId));
-      this.timers.delete(characterId);
-      if (!snap) return this.chains.get(characterId) || Promise.resolve();
+    _write(sessionId) {
+      const job = this.pending.get(sessionId);
+      this.pending.delete(sessionId);
+      if (this.timers.has(sessionId)) this.clearTimer(this.timers.get(sessionId));
+      this.timers.delete(sessionId);
+      if (!job) return this.chains.get(sessionId) || Promise.resolve();
+      const { snap, characterId } = job;
       const encoding = this._encode(snap);
-      const prev = this.chains.get(characterId) || Promise.resolve();
+      const prev = this.chains.get(sessionId) || Promise.resolve();
       const next = prev.then(async () => {
         try {
           const paint = await encoding;
           // a brush layer that failed to encode must not replace a good save with a blank one
           if (snap.paint && !paint) return;
           await this.db.put('autosave', {
-            id: characterId,
+            id: sessionId,
+            characterId,
             fills: snap.fills,
             background: snap.background,
             paint,
@@ -83,7 +90,7 @@
           /* storage full or gone: keep playing; the next change tries again */
         }
       });
-      this.chains.set(characterId, next);
+      this.chains.set(sessionId, next);
       return next;
     }
 
@@ -96,7 +103,7 @@
     /**
      * @param {{byId: Function, regions: Function}} registry PG.Registry
      * @param {(blob: Blob) => Promise<object|null>} decodePaint PNG Blob → PaintRef
-     * @returns {Promise<Object<string, object>>} characterId → Snapshot
+     * @returns {Promise<Object<string, {characterId: string, snapshot: object}>>} by session id
      */
     async restoreAll(registry, decodePaint) {
       if (!this.enabled) return {};
@@ -108,7 +115,8 @@
       }
       const out = {};
       for (const rec of records) {
-        const def = registry.byId(rec.id);
+        const characterId = rec.characterId || rec.id; // records from phase 1 have no characterId
+        const def = registry.byId(characterId);
         if (!def) continue; // character no longer exists
         const known = new Set(registry.regions(def).map((r) => r.id));
         const fills = {};
@@ -122,7 +130,7 @@
           }
         }
         const background = typeof rec.background === 'string' ? rec.background : 'white';
-        out[rec.id] = { fills, background, paint, strokeColors: paint ? rec.strokeColors || [] : [] };
+        out[rec.id] = { characterId, snapshot: { fills, background, paint, strokeColors: paint ? rec.strokeColors || [] : [] } };
       }
       return out;
     }

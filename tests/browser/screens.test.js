@@ -170,4 +170,102 @@
       assert.ok(z.top >= 0 && z.bottom <= H && z.left >= 0 && z.right <= W, 'canvas fully visible');
     }
   });
+
+  // —— Phase 2a Task 4: My Art + editing copies ——
+
+  async function freshApp() {
+    const app = await openApp(1180, 820);
+    await app.w.PGApp.db.clear('art');
+    await app.w.PGApp.db.clear('autosave');
+    return app;
+  }
+  const hairOf = (w, id) => w.PGApp.stage.snapshot().fills[id + '-hair-back'];
+
+  test('opening a saved picture edits a copy and leaves the character alone', async () => {
+    const { w } = await freshApp();
+    await w.PG.Screens.show('color', { characterId: 'luna' });
+    w.PGApp.stage.applyTheme({ hair: '#ff0000' });
+    await w.PGApp.saveArtwork();
+    const [entry] = await w.PGApp.artStore.list();
+    w.PGApp.stage.applyTheme({ hair: '#0000ff' });
+    await w.PGApp.openEntry(entry);
+    assert.equal(w.PG.Screens.current(), 'color');
+    assert.equal(w.PGApp.stage.sessionId, 'art:' + entry.id);
+    assert.equal(hairOf(w, 'luna'), '#ff0000', 'the saved picture');
+    await w.PG.Screens.show('color', { characterId: 'luna' });
+    assert.equal(w.PGApp.stage.sessionId, 'luna');
+    assert.equal(hairOf(w, 'luna'), '#0000ff', 'her own Luna untouched');
+    assert.equal((await w.PGApp.artStore.list()).length, 1, 'nothing extra saved');
+  });
+
+  test('reopening a saved picture continues its editing copy', async () => {
+    const { w } = await freshApp();
+    await w.PG.Screens.show('color', { characterId: 'kiki' });
+    w.PGApp.stage.applyTheme({ hair: '#ff0000' });
+    await w.PGApp.saveArtwork();
+    const [entry] = await w.PGApp.artStore.list();
+    await w.PGApp.openEntry(entry);
+    w.PGApp.stage.applyTheme({ bottom: '#00aa00' });
+    await w.PG.Screens.show('home');
+    await w.PGApp.openEntry(entry);
+    const skirtIds = w.PG.Registry.regions(w.PG.Registry.byId('kiki')).filter((r) => r.part === 'bottom').map((r) => r.id);
+    assert.ok(skirtIds.every((id) => w.PGApp.stage.snapshot().fills[id] === '#00aa00'), 'copy continued');
+    assert.equal(w.PGApp.stage.canUndo(), true, 'its undo steps are still there');
+    assert.equal((await w.PGApp.artStore.list()).length, 1);
+  });
+
+  test('saving an editing copy adds a new picture', async () => {
+    const { w } = await freshApp();
+    await w.PG.Screens.show('color', { characterId: 'seri' });
+    w.PGApp.stage.applyTheme({ hair: '#ff0000' });
+    await w.PGApp.saveArtwork();
+    const [entry] = await w.PGApp.artStore.list();
+    await w.PGApp.openEntry(entry);
+    w.PGApp.stage.applyTheme({ hair: '#00ff00' });
+    await w.PGApp.saveArtwork();
+    const list = await w.PGApp.artStore.list();
+    assert.equal(list.length, 2);
+    const original = list.find((e) => e.id === entry.id);
+    assert.equal(original.state.fills['seri-hair-back'], '#ff0000', 'original unchanged');
+  });
+
+  test('My Art delete asks first and removes the editing copy too', async () => {
+    const { w, d } = await freshApp();
+    await w.PG.Screens.show('color', { characterId: 'mina' });
+    w.PGApp.stage.applyTheme({ hair: '#ff0000' });
+    await w.PGApp.saveArtwork();
+    const [entry] = await w.PGApp.artStore.list();
+    await w.PGApp.openEntry(entry);
+    w.PGApp.stage.applyTheme({ top: '#00ff00' });
+    await w.PGApp.autosave.flush();
+    assert.ok(await w.PGApp.db.get('autosave', 'art:' + entry.id), 'copy autosaved');
+    await w.PG.Screens.show('myart');
+    await sleep(200);
+    const cards = d.querySelectorAll('#screen-myart .art-card');
+    assert.equal(cards.length, 1);
+    assert.ok(rectOk(cards[0], 180, 180), 'big card');
+    cards[0].querySelector('[data-action="delete-art"]').click();
+    const btns = [...d.querySelectorAll('.modal .modal-actions button')];
+    assert.deepEqual(btns.map((b) => b.textContent.trim()), ['✖', '✔']);
+    btns[1].click();
+    await sleep(200);
+    assert.equal((await w.PGApp.artStore.list()).length, 0);
+    assert.equal(await w.PGApp.db.get('autosave', 'art:' + entry.id), undefined, 'editing copy gone');
+    assert.equal(d.querySelectorAll('#screen-myart .art-card').length, 0);
+    assert.ok(d.querySelector('#screen-myart [data-action="go-color"]'), 'empty state offers coloring');
+  });
+
+  test('tapping a My Art card opens its editing copy', async () => {
+    const { w, d } = await freshApp();
+    await w.PG.Screens.show('color', { characterId: 'bo' });
+    w.PGApp.stage.applyTheme({ hair: '#ff0000' });
+    await w.PGApp.saveArtwork();
+    await w.PG.Screens.show('myart');
+    await sleep(200);
+    d.querySelector('#screen-myart .art-card .art-open').click();
+    await sleep(300);
+    assert.equal(w.PG.Screens.current(), 'color');
+    assert.ok(w.PGApp.stage.sessionId.startsWith('art:'));
+    assert.ok(d.querySelector('#screen-color .copy-badge:not([hidden])'), '🖼 badge shown');
+  });
 })();
