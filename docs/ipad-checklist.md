@@ -39,3 +39,21 @@ Run this on the iPad after each update. It takes about 5 minutes. Tick each box,
 
 ## After a long break
 - [ ] Leave the app in the background for 10+ minutes, come back, and tap **Save**. It still works.
+
+## Phase 2a: kid redesign
+- [ ] Opening the app shows a short sparkly splash, then Home with three big tiles: 🎨 Color, 🏆 Challenge, 🖼️ My Art.
+- [ ] 🎨 opens the big character cards. The tabs switch groups, and tapping a card opens it for coloring.
+- [ ] Turn the iPad between **landscape and portrait**. Everything stays on screen and nothing is cut off.
+- [ ] The fill bucket is already selected. Tapping a part colors it. The ⭐⭐☆ at the top fill up as she colors.
+- [ ] **Pinch** to zoom in and out, and move around with two fingers. No stray marks appear.
+- [ ] With an Apple Pencil (if you have one), pressing harder draws a thicker line.
+- [ ] 🧹 asks with ✖/✔: ✖ keeps the picture, ✔ starts over, and ↶ brings it back.
+- [ ] ✨ opens themes, 🎲 random colors, backgrounds, 💡 neon, 🌈 any color and the size slider.
+- [ ] Save a picture, change the character, then open the picture from 🖼️ My Art. The saved version shows
+  (marked 🖼️), and the character's own picture is unchanged when you open it again from 🎨.
+- [ ] In My Art, 🗑 asks ✖/✔ before deleting.
+- [ ] A pointing-hand hint shows on the first two visits to coloring, then stops.
+- [ ] 🏆 Challenge shows 5 big colors and a ring that empties over 3 minutes. ✔ shows the stars.
+- [ ] Hold ⚙️ on Home: a quick tap does nothing, and **2 seconds** opens the grown-up corner (sound, backup,
+  restore, install help, name).
+- [ ] In Safari (not from the icon), Home shows the Add-to-Home-Screen banner. ✖ hides it for good.

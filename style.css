@@ -632,3 +632,18 @@ button, .tile, .char-card { touch-action: manipulation; }
 @keyframes tap { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(14px) scale(0.9); } }
 @keyframes pinchA { 0%, 100% { transform: translate(0, 0) rotate(-20deg); } 50% { transform: translate(-40px, -30px) rotate(-20deg); } }
 @keyframes pinchB { 0%, 100% { transform: translate(0, 0) rotate(160deg); } 50% { transform: translate(40px, 30px) rotate(160deg); } }
+
+/* ---------- kid challenge strip ---------- */
+.ch-ring { position: relative; width: 64px; height: 64px; flex: none; }
+.ch-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ch-ring circle { fill: none; stroke-width: 7; }
+.ring-track { stroke: rgba(139, 92, 246, 0.18); }
+.ring-bar { stroke: var(--purple); stroke-linecap: round; transition: stroke-dashoffset 0.25s linear, stroke 0.3s; }
+.ch-ring.urgent .ring-bar { stroke: var(--pink); }
+.ch-ring.urgent { animation: twinkle 1s ease-in-out infinite; }
+.ring-trophy { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.5rem; }
+.ch-swatches i { width: 34px; height: 34px; }
+.ch-title { flex: 1; min-width: 0; font-weight: 700; color: var(--purple-deep); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-finish { background: linear-gradient(135deg, #34d399, #059669); color: #fff; font-size: 1.8rem; }
+.ch-exit { background: #fee2e2; color: #b91c1c; font-size: 1.6rem; }
+.cs-panel .swatches.challenge .swatch { min-width: 56px; min-height: 56px; }

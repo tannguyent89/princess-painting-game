@@ -543,20 +543,26 @@
     if (app.tool === 'rainbow') setTool('fill');
     const h = PG.Panels.h;
     const bar = $('#challenge-bar');
-    const time = h('span', { class: 'ch-time', id: 'challenge-time' }, fmtTime(c.durationSec));
+    // timer ring: a circle that empties over the 3 minutes (no clock reading needed)
+    const RING = 2 * Math.PI * 24;
+    const ring = h('span', { class: 'ch-ring', role: 'img', 'aria-label': 'Time left' });
+    // static, trusted markup (no user content)
+    ring.innerHTML = '<svg viewBox="0 0 60 60"><circle class="ring-track" cx="30" cy="30" r="24"/><circle class="ring-bar" cx="30" cy="30" r="24" stroke-dasharray="' + RING + '" stroke-dashoffset="0"/></svg><span class="ring-trophy">🏆</span>';
+    const ringBar = ring.querySelector('.ring-bar');
     bar.replaceChildren(
-      h('span', { class: 'ch-badge' }, '🏆 Challenge'),
-      h('strong', { class: 'ch-title' }, c.title),
+      ring,
       h('span', { class: 'ch-swatches' }, c.palette.map((hex) => h('i', { style: 'background:' + hex }))),
-      time,
-      h('button', { class: 'btn small primary', 'data-action': 'finish-challenge' }, 'Finish'),
-      h('button', { class: 'btn small', 'data-action': 'exit-challenge' }, 'Exit'));
+      h('span', { class: 'ch-title' }, c.title),
+      h('button', { class: 'icon-btn big-icon ch-finish', 'data-action': 'finish-challenge', 'aria-label': 'Finish' }, '✔'),
+      h('button', { class: 'icon-btn big-icon ch-exit', 'data-action': 'exit-challenge', 'aria-label': 'Stop the challenge' }, '✖'));
     bar.hidden = false;
     document.body.classList.add('in-challenge');
     app.challenge.timer = setInterval(() => {
-      const left = Math.max(0, Math.round((app.challenge.endsAt - Date.now()) / 1000));
-      time.textContent = fmtTime(left);
-      time.classList.toggle('urgent', left <= 20);
+      const leftMs = Math.max(0, app.challenge.endsAt - Date.now());
+      const left = Math.round(leftMs / 1000);
+      ringBar.setAttribute('stroke-dashoffset', String(RING * (1 - leftMs / (c.durationSec * 1000))));
+      ring.classList.toggle('urgent', left <= 20);
+      ring.setAttribute('aria-label', fmtTime(left) + ' left');
       if (left === 0 && !app.challenge.finishing) finishChallenge();
     }, 250);
     renderPalette();
@@ -606,7 +612,7 @@
       PG.Panels.modal({
         title: 'Challenge complete!',
         body,
-        actions: [{ label: 'Exit challenge' }, { label: 'Play again', kind: 'primary', onClick: () => startChallenge() }],
+        actions: [{ label: '🏠', kind: 'no', onClick: () => { PG.Screens.show('home'); } }, { label: '▶', kind: 'yes', onClick: () => startChallenge() }],
       });
       const r = $('#stage').getBoundingClientRect();
       PG.Panels.sparkleBurst(r.left + r.width / 2, r.top + r.height / 2, 10 + result.stars * 10);

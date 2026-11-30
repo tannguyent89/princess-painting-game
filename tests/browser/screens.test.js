@@ -343,4 +343,61 @@
     assert.ok(d.querySelector('#install-banner').hidden, 'stays dismissed after reload');
     await w.PGApp.db.delete('progress', 'settings');
   });
+
+  // —— Phase 2a Task 6: challenge + every screen ——
+
+  test('challenge from Home shows a timer ring and five big swatches', async () => {
+    const { w, d } = await openApp(1180, 820);
+    d.querySelector('#screen-home [data-action="challenge"]').click();
+    await sleep(400);
+    assert.equal(w.PG.Screens.current(), 'color');
+    assert.ok(d.querySelector('#challenge-bar .ch-ring svg circle.ring-bar'), 'timer ring');
+    const sw = [...d.querySelectorAll('#palette .swatch')];
+    assert.equal(sw.length, 5);
+    for (const s of sw) assert.ok(rectOk(s, 56, 56), 'swatch ≥56');
+    const finish = d.querySelector('#challenge-bar [data-action="finish-challenge"]');
+    const exit = d.querySelector('#challenge-bar [data-action="exit-challenge"]');
+    assert.ok(finish && finish.textContent.includes('✔') && rectOk(finish, 56, 56), 'big ✔');
+    assert.ok(exit && exit.textContent.includes('✖') && rectOk(exit, 56, 56), 'big ✖');
+    finish.click();
+    await sleep(800);
+    const result = d.querySelector('.modal .result');
+    assert.ok(result && result.querySelector('.stars'), 'stars result');
+    assert.deepEqual([...d.querySelectorAll('.modal .modal-actions button')].map((b) => b.textContent.trim()), ['🏠', '▶']);
+    await w.PGApp.db.clear('art');
+    await w.PGApp.db.clear('autosave');
+  });
+
+  test('every button on every screen does something', async () => {
+    const { w, d, errors } = await openApp(1180, 820);
+    await w.PGApp.db.clear('art');
+    await w.PG.Screens.show('color', { characterId: 'luna' });
+    w.PGApp.stage.applyTheme({ hair: '#ff00ff' });
+    await w.PGApp.saveArtwork();
+    const dead = [];
+    for (const screen of ['home', 'picker', 'color', 'myart']) {
+      await w.PG.Screens.show(screen, screen === 'color' ? { characterId: 'luna' } : {});
+      await sleep(250);
+      const buttons = [...d.querySelectorAll('#screen-' + screen + ' [data-action]')].filter((b) => b.getClientRects().length && !b.disabled);
+      for (const b of buttons) {
+        d.querySelectorAll('.modal').forEach((m) => m.remove());
+        await w.PG.Screens.show(screen, screen === 'color' ? { characterId: 'luna' } : {});
+        await sleep(120);
+        if (!b.isConnected || !b.getClientRects().length || b.disabled) continue;
+        let mutations = 0;
+        const mo = new w.MutationObserver((list) => { mutations += list.length; });
+        mo.observe(d.body, { subtree: true, childList: true, attributes: true, characterData: true });
+        b.click();
+        for (let waited = 0; !mutations && waited < 5000; waited += 30) await sleep(30);
+        mo.disconnect();
+        if (!mutations) dead.push(screen + ':' + b.dataset.action);
+        w.PGApp.actions['exit-challenge'] && w.PGApp.actions['exit-challenge']();
+      }
+    }
+    d.querySelectorAll('.modal').forEach((m) => m.remove());
+    assert.deepEqual(errors, [], 'errors');
+    assert.deepEqual(dead, [], 'buttons with no effect');
+    await w.PGApp.db.clear('art');
+    await w.PGApp.db.clear('autosave');
+  });
 })();

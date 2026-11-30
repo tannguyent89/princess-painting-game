@@ -22,52 +22,69 @@ Tested in Chrome and Edge. Any current browser with SVG, Canvas and Pointer Even
 
 ## How to play
 
-| Area | What it does |
+The game is built for a 6-year-old on an iPad: big picture buttons, almost no reading.
+
+| Screen | What she can do |
 |---|---|
-| **Left:** Characters | Search, filter by category (NOVA★BLADE · Midnight Fang · Supporting Cast · Cute Critters), click a card to paint it |
-| **Center:** Canvas | Paint here. Zoom with − / + / fit (bottom-right) |
-| **Right:** Tools | Fill, Brush, Pencil, Eraser, Rainbow, Sparkle, brush size, Undo / Redo / Clear |
-| **Right:** Colors | 64 presets, 10 gradients, custom picker, recent colors, random color, Neon mode |
-| **Right:** More | Color themes, Random colors, background scenes |
-| **Top** | Home, character name, completion %, My Gallery, Save, sound on/off |
-| **Bottom** | Previous / Random / Next character, Reset, Download PNG |
+| **Home** | 🎨 Color · 🏆 Challenge · 🖼️ My Art |
+| **Pick a friend** | Big character cards with picture category tabs |
+| **Coloring** | Tools on the left, big color swatches and S/M/L brush sizes on the right, ✨ More for themes, random colors, backgrounds, neon colors, any color and a size slider |
+| **My Art** | Her saved pictures. Tap one to keep coloring it, ⬇ downloads it, 🗑 asks ✖/✔ before deleting |
 
-- **Fill** colors one enclosed area (hair, eyes, sleeves and so on) and never spills into its neighbours. Clicking
-  empty space recolors the background.
-- **Clear** removes freehand paint only. **Reset** returns the character to a blank page. Both can be undone.
-- Each character keeps its own picture and undo history while you switch between them.
-- **Coloring Challenge** (from Home): color a random character with only 5 colors before the 3-minute timer
-  runs out and earn up to 3 stars.
-- When a character reaches 100% you get a celebration.
+- **Fill** (the default tool) colors one enclosed area and never spills into its neighbours. Tapping empty
+  space recolors the background.
+- **Pinch** with two fingers to zoom (50–400 %) and drag with two fingers to move around. A resting hand or
+  second finger never paints. With an Apple Pencil, pressing harder draws thicker lines.
+- ⭐⭐☆ at the top fill up as the picture gets colored (33 %, 66 %, 100 %).
+- 🧽 clears brush strokes only. 🧹 starts over after a ✖/✔ picture question. Both can be undone.
+- Everything saves automatically. Opening a picture from My Art edits its own copy, so her other work is
+  never touched. 💾 Save always adds a new picture.
+- **Challenge:** color a character with 5 colors before the timer ring runs out, then see your stars.
+- **Grown-ups:** hold ⚙️ on Home for 2 seconds for sound, backup/restore, Add-to-Home-Screen help, and her
+  name for stickers.
 
-**Keyboard:** `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Y` or `Ctrl/Cmd+Shift+Z` redo · `F` fill · `B` brush ·
-`P` pencil · `E` eraser · `R` rainbow · `S` sparkle · `+` / `-` zoom.
+**Keyboard (computer):** `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Y` redo · `F` `B` `P` `E` `R` `S` tools · `+`/`-` zoom.
 
 ## Project structure
 
 ```
 index.html              page shell; its <script> list is also the character manifest
 style.css               all styles (tokens, layout, components, responsive, animations)
-script.js               app wiring: connects panels, stage, gallery, challenge
+script.js               app wiring: screens, stage, saving, challenge, grown-up corner
+sw.js                   offline service worker (bump VERSION on every release)
+manifest.webmanifest    install-to-Home-Screen metadata
 js/core/                pure logic, unit-tested in Node
   registry.js           character registry + validation
   artkit.js             SVG path helpers for character files
   colors.js             palette, gradients, themes, recent colors
   history.js            undo/redo
   state.js              fill/theme/completion functions, per-character sessions
-  gallery.js            My Gallery storage (localStorage, quota-safe)
+  paint.js              compact brush-stroke history (patches + keyframes)
+  db.js                 IndexedDB wrapper (art, autosave, progress stores)
+  artstore.js           My Art saved pictures
+  autosave.js           autosave + restore per editing session
+  backup.js             backup/restore file
   challenge.js          challenge creation and scoring
-  geometry.js           zoom + pointer mapping, seeded RNG
+  geometry.js           zoom, pinch and pointer maths, seeded RNG
   backgrounds.js        background scenes (shared by canvas and PNG export)
+  install.js            when to show the Add-to-Home-Screen hint
+  hints.js              first-time hint counts
 js/ui/                  browser modules
-  stage.js              4-layer painting stage (background, fills, paint, ink)
+  screens.js            Home / picker / coloring / My Art screens and transitions
+  home.js               splash and iPad gesture guards
+  colorscreen.js        completion stars, character strip, size presets, ✨ sheet
+  myart.js              My Art screen
+  grownups.js           grown-up corner and install guide
+  hints.js              animated hand hints
+  stage.js              painting stage (background, fills, paint, ink), pinch/pan
   brushes.js            freehand stroke painters
-  panels.js             gallery cards, palette, tools, modals, toasts, sparkles
-  exporter.js           PNG export, thumbnails, gallery entries
+  panels.js             cards, palette, tools, modals, toasts, sparkles, hold button
+  exporter.js           PNG export, thumbnails, saved entries
   sound.js              synthesized sound effects (Web Audio)
 assets/characters/      one file per character (see its README to add more)
-tests/                  Node unit tests + browser tests
-tools/build-single.js   builds dist/painting-game-single.html
+assets/icons/           app icon
+tests/                  Node unit tests + browser tests (tests/browser.html)
+tools/                  single-file build, icon renderer
 ```
 
 ## Add a character
@@ -78,9 +95,9 @@ See [`assets/characters/README.md`](assets/characters/README.md). Copy a charact
 ## Tests
 
 ```bash
-node --test "tests/*.test.js"   # 62 unit tests: core logic, all character art, single-file build
+node --test "tests/*.test.js"   # 99 unit tests: core logic, storage, all character art, offline app
 ```
 
 Browser tests (stage, panels, exporter, every button, phone layout): serve the folder with any static server
-(for example `npx serve .`) and open `tests/browser.html`. The heading shows `PASS 36` when everything passes.
+(for example `npx serve .`) and open `tests/browser.html`. The heading shows `PASS 82` when everything passes.
 `tests/file-smoke.html` can be opened straight from disk to confirm the game works on `file://`.
