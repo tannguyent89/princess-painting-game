@@ -5,7 +5,7 @@
  * next launch (no skipWaiting), so a game in progress never mixes old and new files.
  * Only the app's own files are fetched; nothing else ever leaves the device.
  */
-const VERSION = 'v2.1.0';
+const VERSION = 'v2.2.0';
 const CACHE = 'idol-hunters-' + VERSION;
 
 // Every file index.html loads (tests/sw.test.js checks this list stays complete).
@@ -42,6 +42,8 @@ const PRECACHE = [
   'js/ui/brushes.js',
   'js/ui/stage.js',
   'js/ui/panels.js',
+  'js/ui/screens.js',
+  'js/ui/home.js',
   'js/ui/exporter.js',
   'script.js',
   'assets/icons/icon-512.png',

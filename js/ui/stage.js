@@ -286,6 +286,11 @@
 
     // —— public API ——
 
+    /** Finishes a stroke in progress as one undo step (e.g. when leaving the screen). */
+    commitStroke() {
+      this._endStroke(true);
+    }
+
     /** @param {'fill'|'brush'|'pencil'|'eraser'|'rainbow'|'sparkle'} tool */
     setTool(tool) {
       this._endStroke(true);

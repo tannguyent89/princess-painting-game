@@ -136,25 +136,33 @@
     }, PG.Panels.h('span', { class: 'bg-swatch', style: 'background:' + b.swatch }), PG.Panels.h('span', {}, b.name))));
   }
 
-  function renderHome() {
-    $('#home-cards').replaceChildren(...PG.Registry.all().map((def) => PG.Panels.h('button', {
-      class: 'home-card',
-      title: def.bio,
-      onclick: () => {
-        select(def.id);
-        closeHome();
+  /** Character picker screen: tap a card to start coloring. */
+  function renderPicker() {
+    PG.Panels.renderGallery($('#picker'), {
+      characters: PG.Registry.search('', app.pickerCategory || 'all'),
+      activeId: app.characterId,
+      query: '',
+      category: app.pickerCategory || 'all',
+      onSelect: (id) => {
         PG.Sound.play('success');
+        PG.Screens.show('color', { characterId: id });
       },
-    }, PG.Panels.thumbnail(def), PG.Panels.h('strong', {}, def.name), PG.Panels.h('small', {}, def.role))));
+      onQuery: () => {},
+      onCategory: (c) => {
+        app.pickerCategory = c;
+        renderPicker();
+        PG.Sound.play('click');
+      },
+    });
   }
 
+  /** Back to the Home tiles (kept as openHome/closeHome for older callers and tests). */
   function openHome() {
-    renderHome();
-    $('#home').classList.add('open');
+    return PG.Screens.show('home');
   }
 
   function closeHome() {
-    $('#home').classList.remove('open');
+    return PG.Screens.show('color');
   }
 
   // —— character selection ——
@@ -597,12 +605,16 @@
     'close-gallery': () => document.body.classList.remove('drawer-open'),
     'close-gallery-backdrop': () => document.body.classList.remove('drawer-open'),
     home: () => {
-      openHome();
+      PG.Screens.show('home');
       PG.Sound.play('click');
     },
-    play: () => {
-      closeHome();
-      PG.Sound.play('success');
+    'go-color': () => {
+      PG.Screens.show('picker');
+      PG.Sound.play('click');
+    },
+    'go-myart': () => {
+      showGallery(); // the My Art screen replaces this in Task 4
+      PG.Sound.play('click');
     },
     mute: () => {
       PG.Sound.setMuted(!PG.Sound.isMuted());
@@ -655,6 +667,21 @@
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline mode unavailable:', e && e.message));
   }
 
+  // —— screens ——
+
+  function registerScreens() {
+    PG.Screens.register('home', { el: $('#screen-home') });
+    PG.Screens.register('picker', { el: $('#screen-picker'), onShow: renderPicker });
+    PG.Screens.register('color', {
+      el: $('#screen-color'),
+      onShow: (params) => {
+        if (params && params.characterId) select(params.characterId);
+        else if (!stage.def) select(PG.Registry.all()[0].id);
+      },
+      onHide: () => stage.commitStroke(), // a stroke under her finger is never lost when leaving
+    });
+  }
+
   // —— boot ——
 
   /** Opens storage; the app works without it (saving then shows a friendly message). */
@@ -679,11 +706,13 @@
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
     window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt };
+    registerScreens();
     registerServiceWorker();
     window.PGApp.ready = openStorage();
     window.PGApp.restored = window.PGApp.ready.then(restoreWork).catch(() => {
       autosaveReady = true; // storage failed: painting still works, nothing to restore
     });
+    PG.Home.bootSplash(window.PGApp.restored);
     const flushNow = () => autosave.flush();
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') flushNow();
@@ -701,12 +730,12 @@
     $('#stage').addEventListener('pointerdown', (e) => (app.lastPointer = { x: e.clientX, y: e.clientY }));
     buildThemes();
     renderBackgrounds();
-    renderHome();
     select(PG.Registry.all()[0].id);
     renderPalette();
     renderTools();
     syncMute();
     document.addEventListener('click', onClick);
+    PG.Home.guardGestures(document);
     $('#neon-toggle').addEventListener('change', (e) => {
       app.neon = e.target.checked;
       stage.setNeon(app.neon);

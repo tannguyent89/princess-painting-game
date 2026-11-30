@@ -32,7 +32,20 @@
     document.getElementById('fixtures').appendChild(el);
     return el;
   };
+  /** App iframes register the offline service worker for the whole origin; never let one serve stale files to tests. */
+  async function clearServiceWorkers() {
+    if (!navigator.serviceWorker) return false;
+    const controlled = !!navigator.serviceWorker.controller;
+    for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    for (const k of await caches.keys()) if (k.startsWith('idol-hunters-')) await caches.delete(k);
+    return controlled;
+  }
+
   window.addEventListener('load', async () => {
+    if (await clearServiceWorkers()) {
+      location.reload(); // this page was served by a stale worker: start again from the network
+      return;
+    }
     const list = document.getElementById('results');
     let failed = 0;
     for (const t of tests) {
@@ -49,6 +62,7 @@
       list.appendChild(li);
       document.getElementById('fixtures').innerHTML = '';
     }
+    await clearServiceWorkers();
     const summary = failed ? 'FAIL ' + failed + '/' + tests.length : 'PASS ' + tests.length;
     document.title = summary;
     document.getElementById('summary').textContent = summary;

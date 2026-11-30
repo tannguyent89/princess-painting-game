@@ -43,6 +43,36 @@
     <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M7 4h10v5a5 5 0 0 1-10 0z" fill="currentColor"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 20h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   </svg>
 
+  <!-- SPLASH: shown while saved work loads -->
+  <div id="splash" class="splash" aria-hidden="true">
+    <div class="splash-star">✦</div>
+    <div class="splash-title">Idol Hunters</div>
+    <div class="splash-dots"><i></i><i></i><i></i></div>
+  </div>
+
+  <!-- HOME: big picture tiles (only modes that work now) -->
+  <section class="screen" id="screen-home" aria-label="Home">
+    <div class="home-head">
+      <div class="home-logo"><span class="logo-star">✦</span> Idol Hunters <span>Paint Studio</span></div>
+    </div>
+    <div class="tiles">
+      <button class="tile tile-color" data-action="go-color"><span class="tile-icon">🎨</span><span class="tile-label">Color</span></button>
+      <button class="tile tile-challenge" data-action="challenge"><span class="tile-icon">🏆</span><span class="tile-label">Challenge</span></button>
+      <button class="tile tile-art" data-action="go-myart"><span class="tile-icon">🖼️</span><span class="tile-label">My Art</span></button>
+    </div>
+  </section>
+
+  <!-- PICKER: choose a character -->
+  <section class="screen" id="screen-picker" aria-label="Pick a character">
+    <header class="screen-head">
+      <button class="icon-btn big-icon" data-action="home" aria-label="Home"><svg class="icon"><use href="#i-home"/></svg></button>
+      <h2 class="screen-title">👆 Pick a friend</h2>
+    </header>
+    <div id="picker" class="picker"></div>
+  </section>
+
+  <!-- COLOR: the painting screen -->
+  <section class="screen" id="screen-color" aria-label="Coloring">
   <div class="app" id="app">
     <!-- TOP: logo, home, character name, progress, save -->
     <header id="topbar" class="topbar">
@@ -124,22 +154,10 @@
       </div>
     </footer>
   </div>
-
+  <!-- inside the screen so it shares the drawer's stacking context -->
   <div class="drawer-backdrop" data-action="close-gallery-backdrop"></div>
+  </section>
 
-  <!-- HOME overlay -->
-  <div id="home" class="home open" role="dialog" aria-label="Welcome">
-    <div class="home-box">
-      <div class="home-logo"><span class="logo-star">✦</span> Idol Hunters <span>Paint Studio</span></div>
-      <p class="home-tag">Pick an idol hunter and give them a look of your own! 🎤✨</p>
-      <div id="home-cards" class="home-cards"></div>
-      <div class="home-actions" id="home-actions">
-        <button class="btn primary big" data-action="play">▶ Start painting</button>
-        <button class="btn big" data-action="challenge"><svg class="icon"><use href="#i-trophy"/></svg>Coloring Challenge</button>
-        <button class="btn big" data-action="gallery"><svg class="icon"><use href="#i-gallery"/></svg>My Gallery</button>
-      </div>
-    </div>
-  </div>
 
   <div id="toasts" aria-live="polite"></div>
   <div id="sparkles" aria-hidden="true"></div>
@@ -173,6 +191,8 @@
   <script src="js/ui/brushes.js"></script>
   <script src="js/ui/stage.js"></script>
   <script src="js/ui/panels.js"></script>
+  <script src="js/ui/screens.js"></script>
+  <script src="js/ui/home.js"></script>
   <script src="js/ui/exporter.js"></script>
   <script src="script.js"></script>
 </body>

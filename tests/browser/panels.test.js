@@ -106,14 +106,8 @@
   });
 
   test('phone layout fits 390px and the gallery drawer opens on top', async () => {
-    const frame = document.createElement('iframe');
-    frame.style.cssText = 'width:390px;height:844px;border:0;position:absolute;left:0;top:0;';
-    document.getElementById('fixtures').appendChild(frame);
-    await new Promise((res) => { frame.onload = res; frame.src = '../index.html'; });
-    const w = frame.contentWindow;
-    const d = frame.contentDocument;
-    await new Promise((r) => setTimeout(r, 50));
-    w.PGApp.closeHome();
+    const { w, d } = await openApp(390, 844);
+    await w.PGApp.closeHome();
     const top = d.getElementById('topbar');
     assert.ok(top.scrollWidth <= top.clientWidth + 1, 'top bar overflows: ' + top.scrollWidth + ' > ' + top.clientWidth);
     const bottom = d.getElementById('bottombar');
