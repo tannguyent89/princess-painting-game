@@ -256,12 +256,62 @@ reading.
   - Real-iPad checks can't be automated from here. The builder writes a short checklist that the requester
     runs on the iPad after each phase.
 
+### 6.9 Color my own picture (added 2026-11-30, approved by the requester)
+
+**Why:** she loves characters the game can't ship. Copyrighted designs are never drawn or bundled, and the
+site is public. A grown-up can instead give the game any line drawing they have: a printed or bought
+coloring page, a photo of one, or one of her own drawings. That picture becomes a coloring page on her iPad
+only. It is never uploaded, never part of the repo or site, and never shared by the app.
+
+**Approaches considered:**
+
+| | What | Trade-off |
+|---|---|---|
+| **A, picked** | Raster coloring: turn the picture into a black line mask; the bucket floods inside the lines on a fill canvas | Works for any picture, including photos; robust; reuses the brushes and history |
+| B | Auto-trace the picture into SVG regions like the built-in characters | Fragile on photos and sketchy lines; slow on iPad; regions often merge or split wrongly |
+| C | Brushes only, no bucket | Too fiddly for a 6-year-old; misses the point of a coloring game |
+
+**Design:**
+- **Adding a picture:** a 📷 **My Pictures** tile on Home. Its **+** button is in the grown-up corner, so she
+  can't accidentally fill the iPad with photos. It opens the iPad picker (`<input type="file" accept="image/*">`,
+  which offers Photo Library, Take Photo, and Files).
+- **Preparing the page (in the browser, on the iPad):**
+  - Downscale to fit 900×1350 (portrait) or 1350×900 (landscape), whichever matches the picture's shape,
+    with a white margin.
+  - Grayscale, then an adaptive (local-mean) threshold, so paper shading and shadows in a photo don't turn
+    into black blobs.
+  - A **line-strength slider** (preview before saving) for pictures where the lines come out too thin or too
+    thick.
+  - Close small gaps by thickening lines 1 px, so the bucket doesn't leak through a broken outline.
+  - The result is an **ink mask** (black lines, transparent elsewhere), stored as a PNG. The original photo is
+    not kept.
+- **Coloring:**
+  - Same screen and tools as the characters, same layer order: background, fill canvas, freehand paint, ink mask on top.
+  - **Bucket = scanline flood fill** on the fill canvas, bounded by the ink mask, never painting onto line
+    pixels. Gradient, glitter and pattern fills (Phase 3) are applied by using the filled area as a clip.
+  - Filled pixels sit under the ink, so lines stay crisp.
+  - A tap on a line itself does nothing, with a gentle wobble animation.
+  - A fill that would leak into more than ~70% of the page shows a picture-hint ("the line has a gap") and is
+    undone automatically, unless the page is mostly empty space.
+- **Undo, autosave, save:**
+  - The fill canvas uses the same patch-based history as the paint layer, so undo and redo work for both.
+  - Autosave keeps each picture's fill and paint layers.
+  - Save, My Gallery, Photos and Print work exactly as for the characters.
+  - The completion meter shows the share of the enclosed area that is colored.
+- **Storage:** a new IndexedDB store `pages` (DB version 2, created by the existing upgrade path):
+  `{id, name, createdAt, w, h, ink: Blob, thumb: Blob}`. Up to 30 pictures; past that, the grown-up corner asks
+  to delete one. Pages are included in Backup and Restore.
+- **Expandable collection:** built-in characters (bundled SVG files) and My Pictures (on-device raster pages)
+  both show up in the character picker under their own tabs. The painting engine takes either kind of
+  "coloring page" through one interface, so either side can grow to 50+ entries without engine changes.
+
 ## 7. Phases (each finished, tested and deployed before the next)
 
 1. **Foundation:** the 8 fixes, IndexedDB storage and migration, autosave, PWA (manifest, service worker,
    icons), GitHub Pages deployment, and the iPad checklist v1.
-2. **Kid redesign:** new Home with mode tiles, touch-first coloring screen, pinch and pan, the grown-up
-   corner, hints, splash, transitions.
+2. **2a, Kid redesign (first, requester's choice):** new Home with mode tiles, touch-first coloring screen,
+   pinch and pan, the grown-up corner, hints, splash, transitions.
+   **2b, My Pictures:** Color my own picture (6.9), built on the redesigned screens.
 3. **Richer coloring:** glitter and pattern fills, the share sheet and Photos, transparent export.
 4. **Sticker Studio.**
 5. **Magic Transformation.**
