@@ -75,16 +75,17 @@
    */
   function renderGallery(el, o) {
     if (!el._gallery) {
-      const search = h('input', { type: 'search', class: 'search', placeholder: 'Search characters…', 'aria-label': 'Search characters' });
+      // o.search === false: the kid picker has no text search (she can't read yet)
+      const search = o.search === false ? null : h('input', { type: 'search', class: 'search', placeholder: 'Search characters…', 'aria-label': 'Search characters' });
       const chips = h('div', { class: 'chips', role: 'tablist', 'aria-label': 'Categories' });
       const cards = h('div', { class: 'cards' });
-      el.replaceChildren(h('div', { class: 'search-wrap' }, search), chips, cards);
+      el.replaceChildren(...(search ? [h('div', { class: 'search-wrap' }, search)] : []), chips, cards);
       el._gallery = { search, chips, cards, o };
-      search.addEventListener('input', () => el._gallery.o.onQuery(search.value));
+      if (search) search.addEventListener('input', () => el._gallery.o.onQuery(search.value));
     }
     const g = el._gallery;
     g.o = o;
-    if (document.activeElement !== g.search) g.search.value = o.query || '';
+    if (g.search && document.activeElement !== g.search) g.search.value = o.query || '';
 
     const cats = [{ id: 'all', label: 'All', emoji: '✨' }].concat(PG.CATEGORIES);
     g.chips.replaceChildren(...cats.map((c) => h('button', {
@@ -138,6 +139,14 @@
     const base = o.mode === 'neon' ? PG.Colors.NEON : PG.Colors.PRESETS;
     const picker = h('input', { type: 'color', value: typeof o.current === 'string' ? o.current : '#ff7eb6', 'aria-label': 'Custom color' });
     picker.addEventListener('input', () => o.onPick(picker.value));
+    if (o.compact) {
+      // kid layout: big swatches only; the custom color lives in the ✨ more sheet
+      el.replaceChildren(
+        h('div', { class: 'swatches recent' }, o.recent.slice(0, 5).map((f) => sw(f, 'recent'))),
+        h('div', { class: 'swatches' + (o.mode === 'neon' ? ' neon' : '') }, base.map((c) => sw(c.hex, 'preset', c.name))),
+        h('div', { class: 'swatches gradients' }, PG.Colors.GRADIENTS.map((g) => sw({ type: 'gradient', from: g.from, to: g.to, angle: g.angle }, 'gradient', g.name))));
+      return;
+    }
     el.replaceChildren(
       h('div', { class: 'swatches' + (o.mode === 'neon' ? ' neon' : '') }, base.map((c) => sw(c.hex, 'preset', c.name))),
       h('div', { class: 'sub-title' }, 'Gradients'),
@@ -189,15 +198,16 @@
       o.onSize(n);
     });
     sync(o.size);
-    el.replaceChildren(
-      h('div', { class: 'tool-grid' }, TOOLS.map((t) => h('button', {
+    const grid = h('div', { class: 'tool-grid' }, TOOLS.map((t) => h('button', {
         class: 'tool' + (t.id === o.tool ? ' active' : ''),
         'data-tool': t.id,
         'aria-pressed': String(t.id === o.tool),
         title: t.label,
         onclick: () => o.onTool(t.id),
-      }, icon(t.icon), h('span', {}, t.label)))),
-      h('div', { class: 'size-row' }, h('span', { class: 'size-preview' }, dot), range, label));
+      }, icon(t.icon), h('span', {}, t.label))));
+    // o.slider === false: the kid layout uses S/M/L presets instead (slider is in the more sheet)
+    if (o.slider === false) el.replaceChildren(grid);
+    else el.replaceChildren(grid, h('div', { class: 'size-row' }, h('span', { class: 'size-preview' }, dot), range, label));
   }
 
   function host(id) {
@@ -294,5 +304,5 @@
     }
   }
 
-  PG.Panels = { h, fillCss, thumbnail, renderGallery, renderPalette, renderTools, toast, modal, anyOverlayOpen, whenNoModal, sparkleBurst, icon, TOOLS };
+  PG.Panels = { h, fillCss, thumbnail, thumb: cachedThumb, renderGallery, renderPalette, renderTools, toast, modal, anyOverlayOpen, whenNoModal, sparkleBurst, icon, TOOLS };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -105,22 +105,16 @@
     assert.equal(document.querySelectorAll('.sparkle').length >= 5, true);
   });
 
-  test('phone layout fits 390px and the gallery drawer opens on top', async () => {
+  test('phone layout fits 390px', async () => {
     const { w, d } = await openApp(390, 844);
-    await w.PGApp.closeHome();
-    const top = d.getElementById('topbar');
-    assert.ok(top.scrollWidth <= top.clientWidth + 1, 'top bar overflows: ' + top.scrollWidth + ' > ' + top.clientWidth);
-    const bottom = d.getElementById('bottombar');
-    assert.ok(bottom.scrollWidth <= bottom.clientWidth + 1, 'bottom bar overflows');
+    await w.PG.Screens.show('color', { characterId: 'luna' });
+    await sleep(150);
     assert.ok(d.documentElement.scrollWidth <= 391, 'page scrolls sideways');
-    const mute = d.querySelector('[data-action="mute"]').getBoundingClientRect();
-    assert.ok(mute.right <= 390, 'mute button visible');
-    // headless virtual time does not finish CSS transitions; we test stacking, not animation
-    d.getElementById('left-panel').style.transition = 'none';
-    d.querySelector('[data-action="toggle-gallery"]').click();
-    await new Promise((r) => setTimeout(r, 50));
-    const hit = d.elementFromPoint(150, 400);
-    assert.ok(hit && hit.closest('#left-panel'), 'drawer is on top, got ' + (hit && hit.className));
+    for (const el of d.querySelectorAll('#screen-color [data-action], #screen-color [data-tool]')) {
+      if (!el.getClientRects().length) continue;
+      const r = el.getBoundingClientRect();
+      assert.ok(r.left >= -1 && r.right <= 391, (el.dataset.action || el.dataset.tool) + ' fits');
+    }
   });
 
   test('switching character ends a running challenge', async () => {
@@ -333,7 +327,8 @@
     w.addEventListener('error', (e) => errors.push(e.message));
     w.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
     await new Promise((r) => setTimeout(r, 50));
-    assert.ok(d.querySelectorAll('.char-card').length >= 10, 'gallery rendered in app');
+    await w.PG.Screens.show('picker');
+    assert.ok(d.querySelectorAll('.char-card').length >= 10, 'picker rendered in app');
     const buttons = [...d.querySelectorAll('[data-action]')];
     assert.ok(buttons.length >= 15, 'found ' + buttons.length + ' buttons');
     const dead = [];

@@ -73,91 +73,59 @@
 
   <!-- COLOR: the painting screen -->
   <section class="screen" id="screen-color" aria-label="Coloring">
-  <div class="app" id="app">
-    <!-- TOP: logo, home, character name, progress, save -->
-    <header id="topbar" class="topbar">
-      <button class="icon-btn drawer-btn" data-action="toggle-gallery" aria-label="Characters" title="Characters"><svg class="icon"><use href="#i-menu"/></svg></button>
-      <div class="logo" aria-label="Idol Hunters Paint Studio"><span class="logo-star">✦</span><span class="logo-main">Idol Hunters</span><span class="logo-sub">Paint Studio</span></div>
-      <button class="btn ghost" data-action="home" title="Home"><svg class="icon"><use href="#i-home"/></svg><span class="lbl">Home</span></button>
-      <div class="char-title"><strong id="char-name">—</strong><small id="char-role"></small></div>
-      <div class="progress" id="progress" title="Coloring progress" role="img" aria-label="0% colored">
-        <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="16" class="track"/><circle cx="20" cy="20" r="16" class="bar" id="progress-bar"/></svg>
-        <span id="progress-text">0%</span>
-      </div>
-      <button class="btn ghost" data-action="gallery" title="My Gallery"><svg class="icon"><use href="#i-gallery"/></svg><span class="lbl">My Gallery</span></button>
-      <button class="btn primary" data-action="save" title="Save to My Gallery"><svg class="icon"><use href="#i-save"/></svg><span class="lbl">Save</span></button>
-      <button class="icon-btn" data-action="mute" aria-pressed="false" aria-label="Mute sounds" title="Sound on/off"><svg class="icon"><use href="#i-sound"/></svg></button>
-    </header>
+    <div class="cs" id="app">
+      <!-- TOP: home, completion stars, name, save -->
+      <header class="cs-top">
+        <button class="icon-btn big-icon" data-action="home" aria-label="Home"><svg class="icon"><use href="#i-home"/></svg></button>
+        <div class="meter" id="meter" role="img" aria-label="0 of 3 stars"><span class="star">★</span><span class="star">★</span><span class="star">★</span></div>
+        <div class="char-title"><strong id="char-name">—</strong><small id="char-role"></small></div>
+        <button class="btn primary save-btn" data-action="save" aria-label="Save"><svg class="icon"><use href="#i-save"/></svg><span class="lbl">Save</span></button>
+      </header>
 
-    <!-- LEFT: gallery, categories, search -->
-    <aside id="left-panel" class="panel left-panel" aria-label="Characters">
-      <div class="panel-head"><h2>Characters</h2><button class="icon-btn close-drawer" data-action="close-gallery" aria-label="Close characters">×</button></div>
-      <div id="gallery" class="gallery"></div>
-    </aside>
+      <!-- LEFT: tools -->
+      <nav class="cs-rail" id="tools" aria-label="Tools"></nav>
 
-    <!-- CENTER: canvas + zoom -->
-    <main id="stage-wrap" class="stage-wrap">
-      <div id="challenge-bar" class="challenge-bar" hidden></div>
-      <div id="stage" class="stage"></div>
-      <div class="zoom-bar" role="group" aria-label="Zoom">
-        <button class="icon-btn" data-action="zoom-out" aria-label="Zoom out" title="Zoom out (-)"><svg class="icon"><use href="#i-minus"/></svg></button>
-        <span id="zoom-label">100%</span>
-        <button class="icon-btn" data-action="zoom-in" aria-label="Zoom in" title="Zoom in (+)"><svg class="icon"><use href="#i-plus"/></svg></button>
-        <button class="icon-btn" data-action="zoom-fit" aria-label="Fit to screen" title="Fit"><svg class="icon"><use href="#i-fit"/></svg></button>
-      </div>
-    </main>
-
-    <!-- RIGHT: tools, size, palette, undo/redo, extras -->
-    <aside id="right-panel" class="panel right-panel" aria-label="Painting tools">
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-action="tab" data-tab="tools" role="tab">🖌️ Tools</button>
-        <button class="tab" data-action="tab" data-tab="colors" role="tab">🎨 Colors</button>
-        <button class="tab" data-action="tab" data-tab="more" role="tab">✨ More</button>
-      </div>
-      <section class="tab-panel active" data-panel="tools">
-        <h3>Tools</h3>
-        <div id="tools"></div>
-        <div class="history-row">
-          <button class="btn" data-action="undo" disabled title="Undo (Ctrl+Z)"><svg class="icon"><use href="#i-undo"/></svg>Undo</button>
-          <button class="btn" data-action="redo" disabled title="Redo (Ctrl+Y)"><svg class="icon"><use href="#i-redo"/></svg>Redo</button>
-          <button class="btn" data-action="clear" title="Clear freehand paint"><svg class="icon"><use href="#i-trash"/></svg>Clear</button>
+      <!-- CENTER: canvas + zoom -->
+      <main class="cs-stage stage-wrap">
+        <div id="challenge-bar" class="challenge-bar" hidden></div>
+        <div id="stage" class="stage"></div>
+        <div class="zoom-bar" role="group" aria-label="Zoom">
+          <button class="icon-btn" data-action="zoom-out" aria-label="Zoom out"><svg class="icon"><use href="#i-minus"/></svg></button>
+          <span id="zoom-label">100%</span>
+          <button class="icon-btn" data-action="zoom-in" aria-label="Zoom in"><svg class="icon"><use href="#i-plus"/></svg></button>
+          <button class="icon-btn" data-action="zoom-fit" aria-label="Fit to screen"><svg class="icon"><use href="#i-fit"/></svg></button>
         </div>
-      </section>
-      <section class="tab-panel" data-panel="colors">
-        <div class="row-between"><h3>Colors</h3>
-          <label class="switch" title="Neon mode: neon palette and glowing brush strokes"><input type="checkbox" id="neon-toggle"><span class="slider"></span><span>Neon</span></label>
-        </div>
+      </main>
+
+      <!-- RIGHT: colors, sizes, more -->
+      <aside class="cs-panel" aria-label="Colors">
         <div id="palette"></div>
-      </section>
-      <section class="tab-panel" data-panel="more">
-        <h3>Color themes</h3>
-        <div class="theme-row">
-          <select id="theme-select" aria-label="Color theme"></select>
-          <button class="btn primary small" data-action="apply-theme">Apply</button>
+        <div class="size-presets" role="group" aria-label="Brush size">
+          <button class="size-btn" data-size="8" aria-label="Small brush"><i style="--d:10px"></i><span>S</span></button>
+          <button class="size-btn" data-size="20" aria-label="Medium brush"><i style="--d:20px"></i><span>M</span></button>
+          <button class="size-btn" data-size="40" aria-label="Large brush"><i style="--d:32px"></i><span>L</span></button>
+          <button class="size-btn more-btn" data-action="more" aria-label="More"><span class="more-icon">✨</span><span>More</span></button>
         </div>
-        <button class="btn wide" data-action="random-colors"><svg class="icon"><use href="#i-dice"/></svg>Random colors</button>
-        <h3>Background</h3>
-        <div id="backgrounds" class="bg-chips"></div>
-      </section>
-    </aside>
+      </aside>
 
-    <!-- BOTTOM: character navigation, reset, download -->
-    <footer id="bottombar" class="bottombar">
-      <div class="nav-group">
-        <button class="btn" data-action="prev" title="Previous character"><svg class="icon"><use href="#i-prev"/></svg><span class="lbl">Prev</span></button>
-        <button class="btn" data-action="random-character" title="Random character"><svg class="icon"><use href="#i-dice"/></svg><span class="lbl">Random</span></button>
-        <button class="btn" data-action="next" title="Next character"><span class="lbl">Next</span><svg class="icon"><use href="#i-next"/></svg></button>
-      </div>
-      <div class="nav-group" id="bottom-actions">
-        <button class="btn" data-action="reset" title="Reset character"><svg class="icon"><use href="#i-reset"/></svg><span class="lbl">Reset</span></button>
-        <button class="btn primary" data-action="download" title="Download PNG"><svg class="icon"><use href="#i-download"/></svg><span class="lbl">Download PNG</span></button>
-      </div>
-    </footer>
-  </div>
-  <!-- inside the screen so it shares the drawer's stacking context -->
-  <div class="drawer-backdrop" data-action="close-gallery-backdrop"></div>
+      <!-- BOTTOM: undo/redo, character strip, clear, start over -->
+      <footer class="cs-bottom">
+        <div class="bar-group">
+          <button class="icon-btn big-icon" data-action="undo" disabled aria-label="Undo"><svg class="icon"><use href="#i-undo"/></svg></button>
+          <button class="icon-btn big-icon" data-action="redo" disabled aria-label="Redo"><svg class="icon"><use href="#i-redo"/></svg></button>
+        </div>
+        <div class="bar-group strip-wrap">
+          <button class="icon-btn big-icon" data-action="prev" aria-label="Previous friend"><svg class="icon"><use href="#i-prev"/></svg></button>
+          <div class="strip" id="strip"></div>
+          <button class="icon-btn big-icon" data-action="next" aria-label="Next friend"><svg class="icon"><use href="#i-next"/></svg></button>
+        </div>
+        <div class="bar-group">
+          <button class="icon-btn big-icon" data-action="clear" aria-label="Clear brush strokes">🧽</button>
+          <button class="icon-btn big-icon" data-action="reset" aria-label="Start over">🧹</button>
+        </div>
+      </footer>
+    </div>
   </section>
-
 
   <div id="toasts" aria-live="polite"></div>
   <div id="sparkles" aria-hidden="true"></div>
@@ -193,6 +161,7 @@
   <script src="js/ui/panels.js"></script>
   <script src="js/ui/screens.js"></script>
   <script src="js/ui/home.js"></script>
+  <script src="js/ui/colorscreen.js"></script>
   <script src="js/ui/exporter.js"></script>
   <script src="script.js"></script>
 </body>

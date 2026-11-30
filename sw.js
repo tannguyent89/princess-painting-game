@@ -44,6 +44,7 @@ const PRECACHE = [
   'js/ui/panels.js',
   'js/ui/screens.js',
   'js/ui/home.js',
+  'js/ui/colorscreen.js',
   'js/ui/exporter.js',
   'script.js',
   'assets/icons/icon-512.png',

@@ -53,34 +53,13 @@
 
   // —— rendering ——
 
-  function renderGallery() {
-    PG.Panels.renderGallery($('#gallery'), {
-      characters: PG.Registry.search(app.query, app.category),
-      activeId: app.characterId,
-      query: app.query,
-      category: app.category,
-      onSelect: (id) => {
-        select(id);
-        PG.Sound.play('click');
-      },
-      onQuery: (q) => {
-        app.query = q;
-        renderGallery();
-      },
-      onCategory: (c) => {
-        app.category = c;
-        renderGallery();
-        PG.Sound.play('click');
-      },
-    });
-  }
-
   function renderPalette() {
     PG.Panels.renderPalette($('#palette'), {
       mode: app.neon ? 'neon' : 'normal',
       recent: app.recent.list(),
       current: app.color,
       restrict: app.challenge ? app.challenge.palette : undefined,
+      compact: true,
       onPick: pickColor,
     });
   }
@@ -90,6 +69,7 @@
       tool: app.tool,
       size: app.size,
       color: app.color,
+      slider: false,
       onTool: (t) => {
         setTool(t);
         PG.Sound.play('click');
@@ -99,6 +79,12 @@
         stage.setSize(n);
       },
     });
+  }
+
+  function setSize(n) {
+    app.size = n;
+    stage.setSize(n);
+    PG.ColorScreen.renderSizes($('#screen-color'), app.size);
   }
 
   function setTool(t) {
@@ -119,21 +105,39 @@
     PG.Sound.play('click');
   }
 
-  function buildThemes() {
-    $('#theme-select').replaceChildren(...PG.Colors.THEMES.map((t) => PG.Panels.h('option', { value: t.id }, t.name)));
-  }
-
-  function renderBackgrounds() {
-    $('#backgrounds').replaceChildren(...PG.Backgrounds.LIST.map((b) => PG.Panels.h('button', {
-      class: 'bg-chip' + (b.id === app.background ? ' active' : ''),
-      'data-bg': b.id,
-      title: b.name,
-      'aria-pressed': String(b.id === app.background),
-      onclick: () => {
-        stage.setBackground(b.id);
+  /** The ✨ more sheet: themes, random colors, backgrounds, neon, any color, size slider. */
+  function openMore() {
+    PG.ColorScreen.openMore({
+      size: app.size,
+      neon: app.neon,
+      color: app.color,
+      background: stage.def ? stage.snapshot().background : 'white',
+      onTheme: (map) => stage.applyTheme(map),
+      onRandom: () => stage.randomize(),
+      onBackground: (id) => {
+        stage.setBackground(id);
         PG.Sound.play('click');
       },
-    }, PG.Panels.h('span', { class: 'bg-swatch', style: 'background:' + b.swatch }), PG.Panels.h('span', {}, b.name))));
+      onNeon: (on) => {
+        app.neon = on;
+        stage.setNeon(on);
+        document.body.classList.toggle('neon-mode', on);
+        renderPalette();
+      },
+      onColor: (hex) => pickColor(hex),
+      onSize: (n) => setSize(n),
+    });
+  }
+
+  function renderStrip() {
+    PG.ColorScreen.renderStrip($('#strip'), {
+      characters: PG.Registry.all(),
+      currentId: app.characterId,
+      onSelect: (id) => {
+        select(id);
+        PG.Sound.play('click');
+      },
+    });
   }
 
   /** Character picker screen: tap a card to start coloring. */
@@ -141,6 +145,7 @@
     PG.Panels.renderGallery($('#picker'), {
       characters: PG.Registry.search('', app.pickerCategory || 'all'),
       activeId: app.characterId,
+      search: false,
       query: '',
       category: app.pickerCategory || 'all',
       onSelect: (id) => {
@@ -179,8 +184,7 @@
     stage.load(def);
     $('#char-name').textContent = def.name;
     $('#char-role').textContent = def.role;
-    document.body.classList.remove('drawer-open');
-    renderGallery();
+    renderStrip();
   }
 
   function randomCharacter() {
@@ -192,21 +196,10 @@
 
   function onChange(info) {
     const pct = info.completion;
-    const bar = $('#progress-bar');
-    const len = 2 * Math.PI * 16;
-    bar.style.strokeDasharray = len;
-    bar.style.strokeDashoffset = len * (1 - pct / 100);
-    $('#progress-text').textContent = pct + '%';
-    $('#progress').setAttribute('aria-label', pct + '% colored');
-    $('#progress').classList.toggle('done', pct === 100);
+    PG.ColorScreen.renderMeter($('#meter'), pct);
     $$('[data-action="undo"]').forEach((b) => (b.disabled = !info.canUndo));
     $$('[data-action="redo"]').forEach((b) => (b.disabled = !info.canRedo));
     $('#zoom-label').textContent = Math.round(info.zoom * 100) + '%';
-    const bg = stage.def ? stage.snapshot().background : 'white';
-    if (bg !== app.background) {
-      app.background = bg;
-      renderBackgrounds();
-    }
     if (pct === 100 && !app.celebrated.has(info.characterId)) {
       app.celebrated.add(info.characterId);
       const r = $('#stage').getBoundingClientRect();
@@ -236,20 +229,22 @@
   function syncMute() {
     const m = PG.Sound.isMuted();
     const b = $('[data-action="mute"]');
+    if (!b) return; // the sound switch lives in the grown-up corner
     b.setAttribute('aria-pressed', String(m));
     b.setAttribute('aria-label', m ? 'Unmute sounds' : 'Mute sounds');
     b.querySelector('use').setAttribute('href', m ? '#i-mute' : '#i-sound');
   }
 
+  /** "Start over" asks with pictures only: the character, then ✖ (keep) or ✔ (blank page). */
   function confirmReset() {
     const def = PG.Registry.byId(app.characterId);
-    const body = PG.Panels.h('p', {}, 'Reset ' + def.name + ' back to a blank coloring page? You can still undo this.');
+    const body = PG.Panels.h('div', { class: 'confirm-pic' }, PG.Panels.thumb(def), PG.Panels.h('span', { class: 'confirm-arrow' }, '➜'), PG.Panels.h('span', { class: 'confirm-blank' }, '🧹'));
     PG.Panels.modal({
-      title: 'Reset character?',
+      title: '🧹',
       body,
       actions: [
-        { label: 'Cancel' },
-        { label: 'Reset', kind: 'danger', onClick: () => stage.resetCharacter() },
+        { label: '✖', kind: 'no' },
+        { label: '✔', kind: 'yes', onClick: () => stage.resetCharacter() },
       ],
     });
   }
@@ -601,9 +596,6 @@
 
   /** data-action → handler. Extended by later features via PGApp.actions. */
   const actions = {
-    'toggle-gallery': () => document.body.classList.toggle('drawer-open'),
-    'close-gallery': () => document.body.classList.remove('drawer-open'),
-    'close-gallery-backdrop': () => document.body.classList.remove('drawer-open'),
     home: () => {
       PG.Screens.show('home');
       PG.Sound.play('click');
@@ -624,7 +616,10 @@
     'zoom-in': () => stage.zoomBy(PG.Geometry.ZOOM.step),
     'zoom-out': () => stage.zoomBy(-PG.Geometry.ZOOM.step),
     'zoom-fit': () => stage.setZoom(1),
-    tab: (btn) => showTab(btn.dataset.tab),
+    more: () => {
+      openMore();
+      PG.Sound.play('click');
+    },
     undo: () => stage.undo(),
     redo: () => stage.redo(),
     clear: () => stage.clearPaint(),
@@ -635,7 +630,6 @@
     'random-colors': () => stage.randomize(),
     prev: () => select(PG.Registry.neighbor(app.characterId, -1).id),
     next: () => select(PG.Registry.neighbor(app.characterId, 1).id),
-    'random-character': () => randomCharacter(),
     reset: () => confirmReset(),
     save: () => saveArtwork(),
     download: () => downloadArtwork(),
@@ -705,7 +699,7 @@
 
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
-    window.PGApp = { stage, app, actions, select, renderPalette, renderGallery, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt };
+    window.PGApp = { stage, app, actions, select, renderPalette, renderPicker, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt };
     registerScreens();
     registerServiceWorker();
     window.PGApp.ready = openStorage();
@@ -728,21 +722,20 @@
       renderTools();
     }, PG.Panels.anyOverlayOpen);
     $('#stage').addEventListener('pointerdown', (e) => (app.lastPointer = { x: e.clientX, y: e.clientY }));
-    buildThemes();
-    renderBackgrounds();
     select(PG.Registry.all()[0].id);
     renderPalette();
     renderTools();
     syncMute();
     document.addEventListener('click', onClick);
     PG.Home.guardGestures(document);
-    $('#neon-toggle').addEventListener('change', (e) => {
-      app.neon = e.target.checked;
-      stage.setNeon(app.neon);
-      document.body.classList.toggle('neon-mode', app.neon);
-      renderPalette();
-      PG.Sound.play('click');
+    $('#screen-color').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-size]');
+      if (b) {
+        setSize(Number(b.dataset.size));
+        PG.Sound.play('click');
+      }
     });
+    PG.ColorScreen.renderSizes($('#screen-color'), app.size);
   }
 
   document.addEventListener('DOMContentLoaded', init);
