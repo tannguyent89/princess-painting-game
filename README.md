@@ -26,8 +26,8 @@ The game is built for a 6-year-old on an iPad: big picture buttons, almost no re
 
 | Screen | What she can do |
 |---|---|
-| **Home** | 🎨 Color · 🏆 Challenge · 🖼️ My Art |
-| **Pick a friend** | Big character cards with picture category tabs |
+| **Home** | 🎨 Color · 🏆 Challenge · 🖼️ My Art · 📷 My Pictures |
+| **Pick a friend** | Big character cards with picture category tabs, plus a 📷 tab for My Pictures |
 | **Coloring** | Tools on the left, big color swatches and S/M/L brush sizes on the right, ✨ More for themes, random colors, backgrounds, neon colors, any color and a size slider |
 | **My Art** | Her saved pictures. Tap one to keep coloring it, ⬇ downloads it, 🗑 asks ✖/✔ before deleting |
 
@@ -40,7 +40,11 @@ The game is built for a 6-year-old on an iPad: big picture buttons, almost no re
 - Everything saves automatically. Opening a picture from My Art edits its own copy, so her other work is
   never touched. 💾 Save always adds a new picture.
 - **Challenge:** color a character with 5 colors before the timer ring runs out, then see your stars.
-- **Grown-ups:** hold ⚙️ on Home for 2 seconds for sound, backup/restore, Add-to-Home-Screen help, and her
+- **My Pictures:** a grown-up adds any line drawing (a printed coloring page, a photo of one, her own
+  drawing) from the grown-up corner. The game finds the lines (a slider fixes faint or thick ones) and she
+  colors it like the built-in characters. Pictures stay on this device only: they are never uploaded, never
+  part of the site, and only the line drawing is kept (not the photo). Up to 30 pictures.
+- **Grown-ups:** hold ⚙️ on Home for 2 seconds for 📷 add a picture, 🗂 my pictures, sound, backup/restore, Add-to-Home-Screen help, and her
   name for stickers.
 
 **Keyboard (computer):** `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Y` redo · `F` `B` `P` `E` `R` `S` tools · `+`/`-` zoom.

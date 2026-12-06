@@ -57,3 +57,22 @@ Run this on the iPad after each update. It takes about 5 minutes. Tick each box,
 - [ ] Hold ⚙️ on Home: a quick tap does nothing, and **2 seconds** opens the grown-up corner (sound, backup,
   restore, install help, name).
 - [ ] In Safari (not from the icon), Home shows the Add-to-Home-Screen banner. ✖ hides it for good.
+
+## Phase 2b: My Pictures (color your own picture)
+- [ ] Home now has a fourth tile, 📷 **My Pictures**. With no pictures yet it shows 📷 ➜ ⚙️ (ask a grown-up).
+- [ ] Hold ⚙️ for 2 seconds → **📷 Add a picture to color**. The iPad offers Photo Library, Take Photo and Files.
+- [ ] Take a **photo of a printed coloring page**, ideally with a shadow across it. The preview shows clean black
+  lines, and the shadow does **not** turn into black blobs.
+- [ ] Slide the line-strength slider: ✏️ side makes lines thinner/fainter, 🖊️ side stronger. ✔ adds the picture.
+- [ ] Add a **screenshot** or saved image too, and one **wide (landscape)** picture: it stays wide, not squashed or turned.
+- [ ] Open a picture from 📷 and tap inside the lines: the area fills, the lines stay crisp on top.
+- [ ] Tap right **on a line**: nothing colors, the picture gives a small wobble.
+- [ ] If an outline has a gap and the color would spill over most of the page, a 🚧 appears and nothing changes.
+- [ ] ↶ / ↷ undo and redo fills and brush strokes. The ⭐⭐☆ fill up as the picture gets colored; all colored = celebration.
+- [ ] ◀ ▶ move between your pictures. ✨ shows backgrounds and colors but no themes or 🎲.
+- [ ] Color a bit, **close the app fully** (swipe it away), reopen: the coloring is still there.
+- [ ] 💾 Save, color more, then open the saved one from 🖼️ My Art: it shows the saved version (marked 🖼️).
+- [ ] Grown-up corner → 💾 back up, then 📂 restore on a fresh install (or after deleting): your pictures come back.
+- [ ] Grown-up corner → 🗂 My pictures → 🗑 → ✔ deletes a picture. Its saved art stays in My Art; opening it
+  says the picture isn't here anymore.
+- [ ] With 30 pictures, 📷 Add says 30 is the limit and shows the list to delete one.

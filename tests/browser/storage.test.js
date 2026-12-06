@@ -27,12 +27,12 @@
       ]);
       assert.ok(reg.active, 'worker active');
       let keys = [];
-      for (let i = 0; i < 50 && !keys.includes('idol-hunters-v2.2.0'); i++) {
+      for (let i = 0; i < 50 && !keys.includes('idol-hunters-v2.3.0'); i++) {
         keys = await caches.keys();
         await new Promise((r) => setTimeout(r, 100));
       }
-      assert.ok(keys.includes('idol-hunters-v2.2.0'), 'cache created: ' + keys.join(','));
-      const cache = await caches.open('idol-hunters-v2.2.0');
+      assert.ok(keys.includes('idol-hunters-v2.3.0'), 'cache created: ' + keys.join(','));
+      const cache = await caches.open('idol-hunters-v2.3.0');
       assert.ok(await cache.match(new URL('../js/core/db.js', location.href).href), 'app scripts precached');
     } finally {
       // never leave a cache-first worker controlling the dev/test pages
