@@ -228,6 +228,8 @@
     PG.Sound.play(ACTION_SOUNDS[type] || 'click');
     if (type === 'fill' && ++fillsThisVisit === 3) maybeHint('pinch');
     if (type === 'fill' && app.lastPointer) PG.Panels.sparkleBurst(app.lastPointer.x, app.lastPointer.y, 7);
+    // My Pictures: the color would spill through a gap in the outline — show where she tapped (not counted)
+    if (type === 'leak' && app.lastPointer) PG.Hints.show('gap', $('#screen-color'), app.lastPointer);
   }
 
   // —— button actions ——

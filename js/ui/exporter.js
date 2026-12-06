@@ -26,8 +26,22 @@
     if (canvas) canvas.width = canvas.height = 0;
   }
 
+  /** Copies a canvas (so later drawing on the live one doesn't change the export). */
+  function copyCanvas(src) {
+    const c = document.createElement('canvas');
+    c.width = src.width;
+    c.height = src.height;
+    c.getContext('2d').drawImage(src, 0, 0);
+    return c;
+  }
+
+  /**
+   * The finished picture: background, colors, brush strokes, lines on top.
+   * Works for characters (SVG fill layer) and My Pictures pages (fill canvas), at the stage's size.
+   */
   async function compose(stage, scale = 1) {
-    const { w, h } = PG.Stage.SIZE;
+    const w = stage.W;
+    const h = stage.H;
     const W = Math.round(w * scale);
     const H = Math.round(h * scale);
     const canvas = document.createElement('canvas');
@@ -38,12 +52,11 @@
 
     // capture everything synchronously: the user may switch character while we await
     const def = stage.def;
+    const isPage = !!layers.fillCanvas;
     const background = stage.snapshot().background;
-    const svg = layers.fillSvg.cloneNode(true);
-    const paintCopy = document.createElement('canvas');
-    paintCopy.width = w;
-    paintCopy.height = h;
-    paintCopy.getContext('2d').drawImage(layers.paint, 0, 0);
+    const svg = isPage ? null : layers.fillSvg.cloneNode(true);
+    const fillCopy = isPage ? copyCanvas(layers.fillCanvas) : null;
+    const paintCopy = copyCanvas(layers.paint);
 
     // 1. background (same renderer as the stage, drawn at export resolution)
     ctx.save();
@@ -51,25 +64,31 @@
     PG.Backgrounds.draw(ctx, background, w, h);
     ctx.restore();
 
-    // 2. colored character: serialize the live fill layer (inline fills + gradient defs)
-    svg.setAttribute('width', W);
-    svg.setAttribute('height', H);
-    svg.removeAttribute('style');
-    const markup = new XMLSerializer().serializeToString(svg);
-    const charImg = await loadImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup));
-    ctx.drawImage(charImg, 0, 0, W, H);
+    // 2. colors: a page's fill canvas, or the character's live fill layer (inline fills + gradient defs)
+    if (isPage) {
+      ctx.drawImage(fillCopy, 0, 0, W, H);
+      release(fillCopy);
+    } else {
+      svg.setAttribute('width', W);
+      svg.setAttribute('height', H);
+      svg.removeAttribute('style');
+      const markup = new XMLSerializer().serializeToString(svg);
+      const charImg = await loadImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup));
+      ctx.drawImage(charImg, 0, 0, W, H);
+    }
 
     // 3. freehand paint
     ctx.drawImage(paintCopy, 0, 0, W, H);
     release(paintCopy);
 
-    // 4. ink re-rasterized at export size so outlines stay sharp
-    const ink = await PG.Stage.rasterizeInk(def, W);
+    // 4. lines on top: a character's ink re-rasterized at export size so outlines stay sharp;
+    //    a page's ink mask is scaled
+    const ink = isPage ? def.ink : await PG.Stage.rasterizeInk(def, W);
     const inkCanvas = document.createElement('canvas');
-    inkCanvas.width = W;
-    inkCanvas.height = H;
+    inkCanvas.width = ink.width;
+    inkCanvas.height = ink.height;
     inkCanvas.getContext('2d').putImageData(ink, 0, 0);
-    ctx.drawImage(inkCanvas, 0, 0);
+    ctx.drawImage(inkCanvas, 0, 0, W, H);
     release(inkCanvas);
     return canvas;
   }
@@ -95,12 +114,12 @@
       return await compose(hidden, scale);
     } finally {
       const l = hidden.layers();
-      [l.bg, l.paint, l.ink].forEach(release);
+      [l.bg, l.paint, l.ink, l.fillCanvas].forEach(release);
     }
   }
 
   /**
-   * Downloads the artwork as a 1200×1800 PNG.
+   * Downloads the artwork as a 1200×1800 PNG (1800×1200 for a landscape page).
    * @returns {Promise<string>} the file name
    */
   async function download(stage, def) {
@@ -167,29 +186,27 @@
     }
   }
 
-  /** @returns {Promise<Blob>} 240×360 PNG */
+  /** @returns {Promise<Blob>} PNG 240 px wide (240×360 for characters) */
   async function thumbnail(stage) {
-    return pngAndRelease(await compose(stage, 240 / PG.Stage.SIZE.w));
+    return pngAndRelease(await compose(stage, 240 / stage.W));
   }
 
   /**
    * Builds a My Gallery entry for GalleryStore.save().
-   * @returns {Promise<{kind: 'color', characterId, characterName, thumb: Blob, png: Blob, state: {fills, background, paint: Blob|null}}>}
+   * @returns {Promise<{kind: 'color', characterId, characterName, thumb: Blob, png: Blob,
+   *          state: {fills, background, paint: Blob|null, fill: Blob|null}}>} fill = a page's bucket layer
    */
   async function entry(stage, def) {
     const snap = stage.snapshot();
-    // copy the paint layer before any await: the player may keep drawing or switch character
-    let paintCopy = null;
-    if (snap.paint) {
-      paintCopy = document.createElement('canvas');
-      paintCopy.width = PG.Stage.SIZE.w;
-      paintCopy.height = PG.Stage.SIZE.h;
-      paintCopy.getContext('2d').drawImage(stage.layers().paint, 0, 0);
-    }
-    const [thumb, png, paint] = await Promise.all([
+    // copy the layers before any await: the player may keep drawing or switch character
+    const layers = stage.layers();
+    const paintCopy = snap.paint ? copyCanvas(layers.paint) : null;
+    const fillCopy = snap.fill && layers.fillCanvas ? copyCanvas(layers.fillCanvas) : null;
+    const [thumb, png, paint, fill] = await Promise.all([
       thumbnail(stage),
       compose(stage, 4 / 3).then(pngAndRelease),
       paintCopy ? pngAndRelease(paintCopy) : null,
+      fillCopy ? pngAndRelease(fillCopy) : null,
     ]);
     return {
       kind: 'color',
@@ -197,7 +214,7 @@
       characterName: def.name,
       thumb,
       png,
-      state: { fills: { ...snap.fills }, background: snap.background, paint },
+      state: { fills: { ...snap.fills }, background: snap.background, paint, fill },
     };
   }
 

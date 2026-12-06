@@ -30,6 +30,8 @@ const PRECACHE = [
   'js/core/install.js',
   'js/core/hints.js',
   'js/core/paint.js',
+  'js/core/lineart.js',
+  'js/core/pages.js',
   'assets/characters/luna.js',
   'assets/characters/seri.js',
   'assets/characters/kiki.js',

@@ -9,6 +9,11 @@
  *                                   ink pixels, so outlines stay on top of paint and edges
  *                                   hidden behind other shapes stay hidden
  *
+ * A grown-up's own picture (My Pictures, def.kind === 'page') swaps layer 2 for a
+ * <canvas class="layer-fillc">: the bucket floods the enclosed area under the finger
+ * (PG.LineArt) and the fill canvas keeps the same patch history as the brush layer.
+ * Pages are 900×1350 or 1350×900; this.W × this.H is the current size.
+ *
  * Only the fill layer receives pointer hits, so the bucket always targets the topmost
  * region under the pointer. Every committed action becomes one Snapshot in the
  * character's History (kept per character for the session).
@@ -43,6 +48,11 @@
       this.gesture = false; // true while two or more fingers are down: nothing paints
       this.def = null;
       this.stroking = null;
+      this.W = SIZE.w;
+      this.H = SIZE.h;
+      this.fillCanvas = null; // My Pictures fill layer (null for characters)
+      this.page = null; // {analysis} while a My Pictures page is shown
+      this._pageDone = 0; // cached completion of the page (recomputed only when the fill changes)
 
       container.classList.add('stage-host');
       container.style.display = 'flex';
@@ -70,11 +80,11 @@
       if (root.ResizeObserver) new ResizeObserver(() => this._layout()).observe(container);
     }
 
-    _canvas(cls) {
+    _canvas(cls, W = SIZE.w, H = SIZE.h) {
       const c = document.createElement('canvas');
       c.className = cls;
-      c.width = SIZE.w;
-      c.height = SIZE.h;
+      c.width = W;
+      c.height = H;
       c.style.cssText = LAYER_CSS;
       return c;
     }
@@ -90,13 +100,26 @@
       return s;
     }
 
-    /** Sizes the zoom wrapper: fit-to-container width × zoom. */
+    /** Sizes the zoom wrapper: the picture fitted into the container × zoom. */
     _layout() {
       const cw = this.container.clientWidth - 16;
       const ch = this.container.clientHeight - 16;
-      const base = Math.max(120, Math.min(cw, ch / 1.5));
+      const aspect = this.H / this.W;
+      const base = Math.max(120, Math.min(cw, ch / aspect));
       this.zoomEl.style.width = Math.round(base * this.zoom) + 'px';
-      this.zoomEl.style.height = Math.round(base * 1.5 * this.zoom) + 'px';
+      this.zoomEl.style.height = Math.round(base * aspect * this.zoom) + 'px';
+    }
+
+    /** Resizes the bg, paint and ink canvases when the picture size changes. */
+    _resize(W, H) {
+      if (W === this.W && H === this.H) return;
+      this.W = W;
+      this.H = H;
+      [this.bg, this.paint, this.ink].forEach((c) => {
+        c.width = W;
+        c.height = H;
+      });
+      this._layout();
     }
 
     _info() {
@@ -104,7 +127,7 @@
       return {
         characterId: this.def && this.def.id,
         sessionId: this.sessionId,
-        completion: this.def ? PG.State.completion(snap, this.regions) : 0,
+        completion: !this.def ? 0 : this.page ? this._pageDone : PG.State.completion(snap, this.regions),
         canUndo: this.canUndo(),
         canRedo: this.canRedo(),
         zoom: this.zoom,
@@ -132,25 +155,63 @@
       this.sessionId = sessionId;
       this._endStroke(false);
       this.def = def;
-      this.regions = PG.Registry.regions(def);
+      const isPage = def.kind === 'page';
+      this._resize(isPage ? def.w : SIZE.w, isPage ? def.h : SIZE.h);
+      this.regions = isPage ? [] : PG.Registry.regions(def);
       if (this.fillSvg) this.fillSvg.remove();
-      this.fillSvg = this._svg('layer-fill', def);
-      this.fillSvg.style.pointerEvents = 'auto';
-      this.inner.replaceChildren(this.bg, this.fillSvg, this.paint, this.ink);
+      this.fillSvg = null;
+      if (this.fillCanvas) this.fillCanvas.width = this.fillCanvas.height = 0;
+      this.fillCanvas = null;
+      this.fillCtx = null;
+      this.page = null;
       const inkCtx = this.ink.getContext('2d');
-      inkCtx.clearRect(0, 0, SIZE.w, SIZE.h);
+      inkCtx.clearRect(0, 0, this.W, this.H);
       const token = (this._inkToken = {});
-      this.inkReady = Stage.rasterizeInk(def).then((img) => {
-        if (this._inkToken === token) inkCtx.putImageData(img, 0, 0);
-      }).catch(() => {
-        /* if rasterizing fails the fill layer still shows its own outlines */
-      });
+      if (isPage) {
+        this.fillCanvas = this._canvas('layer-fillc', this.W, this.H);
+        this.fillCtx = this.fillCanvas.getContext('2d', { willReadFrequently: true });
+        this.inner.replaceChildren(this.bg, this.fillCanvas, this.paint, this.ink);
+        inkCtx.putImageData(def.ink, 0, 0);
+        this.page = { analysis: Stage.analyzePage(def) };
+        this.inkReady = Promise.resolve();
+      } else {
+        this.fillSvg = this._svg('layer-fill', def);
+        this.fillSvg.style.pointerEvents = 'auto';
+        this.inner.replaceChildren(this.bg, this.fillSvg, this.paint, this.ink);
+        this.inkReady = Stage.rasterizeInk(def).then((img) => {
+          if (this._inkToken === token) inkCtx.putImageData(img, 0, 0);
+        }).catch(() => {
+          /* if rasterizing fails the fill layer still shows its own outlines */
+        });
+      }
       this._apply(this.history.current());
       this._emit();
     }
 
     /** Renders a snapshot onto the layers. */
     _apply(snap) {
+      const { W, H } = this;
+      if (this.page) this._applyPageFill(snap.fill);
+      else this._applyFills(snap);
+      if (!snap.paint) this.paintCtx.clearRect(0, 0, W, H);
+      else {
+        const img = this.paintCtx.createImageData(W, H);
+        PG.Paint.render(snap.paint, img.data, W, H);
+        this.paintCtx.putImageData(img, 0, 0);
+      }
+      PG.Backgrounds.draw(this.bg.getContext('2d'), snap.background, W, H);
+    }
+
+    /** Draws a page's fill layer and re-measures how much of it is colored. */
+    _applyPageFill(ref) {
+      const img = this.fillCtx.createImageData(this.W, this.H);
+      if (ref) PG.Paint.render(ref, img.data, this.W, this.H);
+      this.fillCtx.putImageData(img, 0, 0);
+      this._pageDone = PG.LineArt.completion(this.page.analysis, img.data);
+    }
+
+    /** Recolors a character's SVG regions. */
+    _applyFills(snap) {
       const defs = this.fillSvg.querySelector('defs');
       defs.replaceChildren();
       this.fillSvg.querySelectorAll('.r').forEach((el) => {
@@ -171,13 +232,6 @@
           el.style.fill = 'url(#g-' + el.id + ')';
         }
       });
-      if (!snap.paint) this.paintCtx.clearRect(0, 0, SIZE.w, SIZE.h);
-      else {
-        const img = this.paintCtx.createImageData(SIZE.w, SIZE.h);
-        PG.Paint.render(snap.paint, img.data, SIZE.w, SIZE.h);
-        this.paintCtx.putImageData(img, 0, 0);
-      }
-      PG.Backgrounds.draw(this.bg.getContext('2d'), snap.background, SIZE.w, SIZE.h);
     }
 
     _commit(snap, action) {
@@ -211,7 +265,7 @@
     }
 
     _point(e) {
-      return PG.Geometry.clientToCanvas(e.clientX, e.clientY, this.paint.getBoundingClientRect(), SIZE.w, SIZE.h);
+      return PG.Geometry.clientToCanvas(e.clientX, e.clientY, this.paint.getBoundingClientRect(), this.W, this.H);
     }
 
     _down(e) {
@@ -336,9 +390,9 @@
       const m = Math.ceil(this.size * SCALE * 1.6) + 4;
       const x = Math.max(0, Math.floor(box.x0 - m));
       const y = Math.max(0, Math.floor(box.y0 - m));
-      const rect = { x, y, w: Math.max(1, Math.min(SIZE.w, Math.ceil(box.x1 + m)) - x), h: Math.max(1, Math.min(SIZE.h, Math.ceil(box.y1 + m)) - y) };
+      const rect = { x, y, w: Math.max(1, Math.min(this.W, Math.ceil(box.x1 + m)) - x), h: Math.max(1, Math.min(this.H, Math.ceil(box.y1 + m)) - y) };
       const prev = this.snapshot();
-      const paint = PG.Paint.next(prev.paint, SIZE.w, SIZE.h, rect, (r) => this.paintCtx.getImageData(r.x, r.y, r.w, r.h).data);
+      const paint = PG.Paint.next(prev.paint, this.W, this.H, rect, (r) => this.paintCtx.getImageData(r.x, r.y, r.w, r.h).data);
       const c = this.color;
       const colorKey = this.tool === 'rainbow' ? 'rainbow' : typeof c === 'string' ? c : [c.from, c.to];
       const snap = this.tool === 'eraser' ? PG.State.withPaint(prev, paint) : PG.State.withStroke(prev, paint, colorKey);
@@ -349,6 +403,7 @@
 
     /** Bucket: topmost region under the point, else the background. */
     _bucket(clientX, clientY) {
+      if (this.page) return this._pageBucket(clientX, clientY);
       const hit = document.elementsFromPoint(clientX, clientY).find((n) => n.classList && n.classList.contains('r') && this.fillSvg.contains(n));
       const snap = this.snapshot();
       if (hit) this._commit(PG.State.withFill(snap, hit.id, this.color), 'fill');
@@ -356,6 +411,57 @@
         const hex = typeof this.color === 'string' ? this.color : this.color.from;
         this._commit(PG.State.withBackground(snap, 'solid:' + hex), 'fill');
       }
+    }
+
+    /**
+     * Bucket on a My Pictures page: floods the enclosed area under the point. A tap on a line
+     * wobbles the picture; a fill that would leak through a gap over most of the page is not kept.
+     */
+    _pageBucket(clientX, clientY) {
+      const { W, H } = this;
+      const p = PG.Geometry.clientToCanvas(clientX, clientY, this.paint.getBoundingClientRect(), W, H);
+      const an = this.page.analysis;
+      const label = PG.LineArt.regionAt(an, p.x, p.y);
+      if (!label) {
+        this._wobble();
+        this.onAction('nofill');
+        return;
+      }
+      if (PG.LineArt.isLeak(an, label)) {
+        this.onAction('leak');
+        return;
+      }
+      const { idx, box } = PG.LineArt.regionPixels(an, label);
+      const ctx = this.fillCtx;
+      const img = ctx.getImageData(box.x, box.y, box.w, box.h);
+      const colorAt = colorFn(this.color, box);
+      const d = img.data;
+      for (let k = 0; k < idx.length; k++) {
+        const i = idx[k];
+        const x = i % W;
+        const y = (i - x) / W;
+        const o = ((y - box.y) * box.w + (x - box.x)) * 4;
+        const c = colorAt(x, y);
+        d[o] = c[0];
+        d[o + 1] = c[1];
+        d[o + 2] = c[2];
+        d[o + 3] = 255;
+      }
+      ctx.putImageData(img, box.x, box.y);
+      const prev = this.snapshot();
+      const ref = PG.Paint.next(prev.fill, W, H, box, (r) => ctx.getImageData(r.x, r.y, r.w, r.h).data);
+      const c = this.color;
+      this._commit(PG.State.withLayerFill(prev, ref, typeof c === 'string' ? c : [c.from, c.to]), 'fill');
+    }
+
+    /** A gentle shake: "that's a line, tap inside it". */
+    _wobble() {
+      const el = this.inner;
+      el.classList.remove('wobble');
+      void el.offsetWidth; // restart the animation
+      el.classList.add('wobble');
+      clearTimeout(this._wobbleTimer);
+      this._wobbleTimer = setTimeout(() => el.classList.remove('wobble'), 400);
     }
 
     // —— public API ——
@@ -422,12 +528,12 @@
     }
     /** @param {Object<string,*>} themeMap part → Fill */
     applyTheme(themeMap) {
-      if (!this.def) return;
+      if (!this.def || this.page) return; // pages have no named parts
       this._commit(PG.State.withTheme(this.snapshot(), this.regions, themeMap), 'fill');
     }
     /** Random palette color for every region. */
     randomize(rng = Math.random) {
-      if (!this.def) return;
+      if (!this.def || this.page) return;
       const snap = PG.State.randomize(this.snapshot(), this.regions, rng, (r) => PG.Colors.randomColor(r));
       this._commit(snap, 'fill');
     }
@@ -485,36 +591,16 @@
      */
     async restore(state) {
       const id = this.sessionId; // the session this restore belongs to, even if the user switches meanwhile
-      let paint = null;
-      if (state.paint) {
-        const img = new Image();
-        const isBlob = typeof Blob !== 'undefined' && state.paint instanceof Blob;
-        const src = isBlob ? URL.createObjectURL(state.paint) : state.paint;
-        try {
-          await new Promise((res, rej) => {
-            img.onload = res;
-            img.onerror = () => rej(new Error('saved paint could not be decoded'));
-            img.src = src;
-          });
-        } finally {
-          if (isBlob) URL.revokeObjectURL(src);
-        }
-        const c = document.createElement('canvas');
-        c.width = SIZE.w;
-        c.height = SIZE.h;
-        const cx = c.getContext('2d');
-        cx.drawImage(img, 0, 0, SIZE.w, SIZE.h);
-        paint = PG.Paint.full(SIZE.w, SIZE.h, cx.getImageData(0, 0, SIZE.w, SIZE.h).data);
-        c.width = c.height = 0;
-      }
-      const snap = { fills: { ...(state.fills || {}) }, background: state.background || 'white', paint };
+      const { W, H } = this;
+      const [paint, fill] = await Promise.all([decodeImage(state.paint, W, H), decodeImage(state.fill, W, H)]);
+      const snap = { ...PG.State.empty(), fills: { ...(state.fills || {}) }, background: state.background || 'white', paint, fill };
       if (this.def && this.sessionId === id) this._commit(snap, 'fill');
       else this.sessions.get(id).history.push(snap);
     }
 
-    /** @returns {{bg: HTMLCanvasElement, fillSvg: SVGSVGElement, paint: HTMLCanvasElement, ink: HTMLCanvasElement}} */
+    /** @returns {{bg: HTMLCanvasElement, fillSvg: SVGSVGElement|null, fillCanvas: HTMLCanvasElement|null, paint: HTMLCanvasElement, ink: HTMLCanvasElement}} */
     layers() {
-      return { bg: this.bg, fillSvg: this.fillSvg, paint: this.paint, ink: this.ink };
+      return { bg: this.bg, fillSvg: this.fillSvg, fillCanvas: this.fillCanvas, paint: this.paint, ink: this.ink };
     }
 
     /**
@@ -587,6 +673,73 @@
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src);
     });
   };
+
+  const analyses = new WeakMap(); // page def → its area analysis (labelling a page takes a moment)
+
+  /** @returns {object} PG.LineArt analysis of a My Pictures page, computed once per def */
+  Stage.analyzePage = function (def) {
+    if (!analyses.has(def)) analyses.set(def, PG.LineArt.analyze(PG.LineArt.inkToMask(def.ink.data, def.w, def.h), def.w, def.h));
+    return analyses.get(def);
+  };
+
+  /** "#rgb"/"#rrggbb" → [r, g, b] */
+  function rgb(hex) {
+    let h = String(hex || '#000000').replace('#', '');
+    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+    const n = parseInt(h, 16) || 0;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  /**
+   * Color of each pixel for a bucket fill: a solid color, or a gradient across the area's box
+   * along its angle (90 = left → right, the same as the characters' SVG gradients).
+   * @returns {(x: number, y: number) => number[]}
+   */
+  function colorFn(fill, box) {
+    if (typeof fill === 'string') {
+      const c = rgb(fill);
+      return () => c;
+    }
+    const a = rgb(fill.from);
+    const b = rgb(fill.to);
+    const rad = (((fill.angle || 90) - 90) * Math.PI) / 180;
+    const dx = Math.cos(rad);
+    const dy = Math.sin(rad);
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    return (x, y) => {
+      const t = Math.max(0, Math.min(1, 0.5 + ((x - cx) / box.w) * dx + ((y - cy) / box.h) * dy));
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    };
+  }
+
+  /**
+   * Saved layer image (PNG Blob or data URL) → full PaintRef of a W×H layer; null when there is none.
+   * @returns {Promise<object|null>}
+   */
+  async function decodeImage(src, W, H) {
+    if (!src) return null;
+    const img = new Image();
+    const isBlob = typeof Blob !== 'undefined' && src instanceof Blob;
+    const url = isBlob ? URL.createObjectURL(src) : src;
+    try {
+      await new Promise((res, rej) => {
+        img.onload = res;
+        img.onerror = () => rej(new Error('saved picture could not be decoded'));
+        img.src = url;
+      });
+    } finally {
+      if (isBlob) URL.revokeObjectURL(url);
+    }
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const cx = c.getContext('2d');
+    cx.drawImage(img, 0, 0, W, H);
+    const ref = PG.Paint.full(W, H, cx.getImageData(0, 0, W, H).data);
+    c.width = c.height = 0;
+    return ref;
+  }
 
   Stage.SIZE = SIZE;
   PG.Stage = Stage;
