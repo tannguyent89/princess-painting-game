@@ -614,8 +614,8 @@ button, .tile, .char-card { touch-action: manipulation; }
 .gear.holding { opacity: 1; background: conic-gradient(var(--pink) 0deg, var(--pink) var(--p, 0deg), rgba(255,255,255,0.8) var(--p, 0deg)); animation: holdfill var(--hold-ms, 2000ms) linear forwards; }
 @property --p { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
 @keyframes holdfill { to { --p: 360deg; } }
-.grown-body { display: flex; flex-direction: column; gap: 10px; }
-.grown-btn { justify-content: flex-start; min-height: 56px; }
+.grown-body { display: flex; flex-direction: column; gap: 10px; max-height: 70vh; overflow-y: auto; }
+.grown-btn { justify-content: flex-start; min-height: 56px; flex-shrink: 0; }
 .grown-name { display: flex; flex-direction: column; gap: 6px; font-weight: 700; color: var(--purple-deep); }
 .grown-name input { min-height: 48px; border-radius: 14px; border: 2px solid var(--lavender); padding: 0 14px; font: inherit; }
 .guide { display: flex; flex-direction: column; gap: 12px; }
@@ -653,3 +653,18 @@ button, .tile, .char-card { touch-action: manipulation; }
 .ch-finish { background: linear-gradient(135deg, #34d399, #059669); color: #fff; font-size: 1.8rem; }
 .ch-exit { background: #fee2e2; color: #b91c1c; font-size: 1.6rem; }
 .cs-panel .swatches.challenge .swatch { min-width: 56px; min-height: 56px; }
+
+/* ---------- My Pictures: prepare dialog, grown-up picture list ---------- */
+.page-import .modal-box { width: min(720px, 94vw); }
+.page-import.busy .modal-actions { opacity: 0.5; pointer-events: none; }
+.import-frame { display: flex; justify-content: center; background: #f4eef9; border-radius: 14px; padding: 8px; }
+.import-preview { display: block; max-width: 100%; max-height: 52vh; width: auto; height: auto; background: #fff; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
+.import-strength { display: flex; align-items: center; gap: 12px; margin: 14px 4px 4px; font-size: 1.8rem; }
+.import-strength input { flex: 1; height: 44px; }
+.import-help { margin: 4px 0 0; text-align: center; color: var(--muted); }
+.pages-limit { margin: 0 0 10px; font-weight: 700; text-align: center; }
+.manage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; max-height: 60vh; overflow: auto; }
+.manage-page { position: relative; background: #fff; border-radius: 12px; padding: 6px; box-shadow: 0 2px 6px rgba(0,0,0,0.12); }
+.manage-page img { display: block; width: 100%; height: 150px; object-fit: contain; }
+.manage-del { position: absolute; right: 4px; top: 4px; min-width: 56px; min-height: 56px; font-size: 1.5rem; }
+.confirm-thumb { width: 90px; height: 120px; object-fit: contain; background: #fff; border-radius: 8px; }

@@ -8,7 +8,7 @@
 
   /**
    * @param {{isMuted: () => boolean, onSound(), onBackup(), onRestore(), onInstallHelp(),
-   *          childName: string, onName(name: string)}} o
+   *          onAddPage(), onPages(), childName: string, onName(name: string)}} o
    * @returns {{close: () => void, el: HTMLElement}}
    */
   function open(o) {
@@ -23,6 +23,8 @@
     const name = h('input', { type: 'text', name: 'childName', maxlength: '20', placeholder: 'Her name', 'aria-label': "Child's name", value: o.childName || '' });
     name.addEventListener('change', () => o.onName(name.value.trim()));
     const body = h('div', { class: 'grown-body' },
+      h('button', { class: 'btn grown-btn', 'data-grownup': 'add-page', onclick: () => o.onAddPage() }, '📷 Add a picture to color'),
+      h('button', { class: 'btn grown-btn', 'data-grownup': 'pages', onclick: () => o.onPages() }, '🗂 My pictures'),
       soundBtn,
       h('button', { class: 'btn grown-btn', 'data-grownup': 'backup', onclick: () => o.onBackup() }, '💾 Back up all pictures'),
       h('button', { class: 'btn grown-btn', 'data-grownup': 'restore', onclick: () => o.onRestore() }, '📂 Restore from a backup'),
@@ -45,5 +47,47 @@
     return PG.Panels.modal({ title: '📲', body, actions: [{ label: '✔' }] });
   }
 
-  PG.GrownUps = { open, installGuide };
+  /**
+   * My pictures, for grown-ups: every added picture with a 🗑 (asks first).
+   * @param {{pages: {id, thumb: Blob}[], full: boolean, onDelete(id: string): Promise<void>}} o
+   * @returns {{close: () => void, el: HTMLElement, render(pages: object[]): void}}
+   */
+  function managePages(o) {
+    const h = PG.Panels.h;
+    const grid = h('div', { class: 'manage-grid' });
+    let urls = [];
+    const free = () => {
+      urls.forEach((u) => URL.revokeObjectURL(u));
+      urls = [];
+    };
+    const render = (pages) => {
+      free();
+      if (!pages.length) return grid.replaceChildren(h('p', { class: 'empty' }, 'No pictures yet — tap 📷 Add a picture to color'));
+      grid.replaceChildren(...pages.map((p) => {
+        const url = URL.createObjectURL(p.thumb);
+        urls.push(url);
+        return h('div', { class: 'manage-page' },
+          h('img', { src: url, alt: p.name || '' }),
+          h('button', {
+            class: 'btn manage-del',
+            'data-delete-page': p.id,
+            'aria-label': 'Delete this picture',
+            onclick: () => PG.Panels.modal({
+              title: '🗑',
+              body: h('div', { class: 'confirm-pic' }, h('img', { class: 'confirm-thumb', src: url, alt: '' }), h('span', { class: 'confirm-arrow' }, '➜'), h('span', { class: 'confirm-blank' }, '🗑')),
+              actions: [{ label: '✖', kind: 'no' }, { label: '✔', kind: 'yes', onClick: () => { o.onDelete(p.id); } }],
+            }),
+          }, '🗑'));
+      }));
+    };
+    const body = h('div', { class: 'pages-manage-body' },
+      o.full ? h('p', { class: 'pages-limit' }, PG.PageStore.MAX + ' pictures is the limit — delete one to add another') : null,
+      grid);
+    const m = PG.Panels.modal({ title: '🗂', body, actions: [{ label: '✔' }], onClose: free });
+    m.el.classList.add('pages-manage');
+    render(o.pages);
+    return { ...m, render };
+  }
+
+  PG.GrownUps = { open, installGuide, managePages };
 })(typeof window !== 'undefined' ? window : globalThis);

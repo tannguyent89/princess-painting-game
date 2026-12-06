@@ -34,6 +34,7 @@
 
   /** UI state owned by the app shell (the stage owns painting state). */
   const app = {
+    pages: [], // My Pictures: {id, name, w, h, createdAt, thumb} newest first
     query: '',
     category: 'all',
     characterId: null,
@@ -270,6 +271,7 @@
   let autosave = new PG.Autosave(db);
   let autosaveReady = false;
   let hints = new PG.HintStore({ available: false });
+  let pageStore = new PG.PageStore({ available: false });
   let fillsThisVisit = 0;
   const lastSaved = new Map(); // characterId → snapshot already queued, so view-only changes don't rewrite
 
@@ -737,9 +739,86 @@
     $('#install-banner').hidden = !PG.Install.needsHint(env);
   }
 
+  // —— My Pictures: a grown-up's own coloring pages ——
+
+  /** Reloads the list of pictures (without their line images) into app.pages. */
+  async function refreshPages() {
+    app.pages = (await pageStore.list()).map(({ id, name, w, h, createdAt, thumb }) => ({ id, name, w, h, createdAt, thumb }));
+    return app.pages;
+  }
+
+  const PAGE_MESSAGES = {
+    decode: "Oops! This picture couldn't be opened",
+    quota: 'The iPad is out of space — delete a picture first',
+    unavailable: PG.ArtStore.MESSAGES.unavailable,
+  };
+
+  /**
+   * Prepares a picture as a coloring page (preview + line strength) and stores it.
+   * @param {Blob} file
+   * @returns {Promise<boolean>} true when a picture was added
+   */
+  async function addPage(file) {
+    if (!pageStore.available) {
+      PG.Panels.toast(PAGE_MESSAGES.unavailable, 'error');
+      return false;
+    }
+    let image;
+    try {
+      image = await PG.PageImport.readImage(file);
+    } catch (e) {
+      PG.Panels.toast(PAGE_MESSAGES.decode, 'error');
+      return false;
+    }
+    let added = false;
+    await PG.PageImport.open(image, {
+      onSave: async (rec) => {
+        const res = await pageStore.add({ name: 'Picture ' + (app.pages.length + 1), ...rec });
+        if (res.ok) {
+          added = true;
+          await refreshPages();
+          PG.Panels.toast('📷 Picture added ✦', 'success');
+          PG.Sound.play('success');
+        } else if (res.error === 'full') managePages(true);
+        else PG.Panels.toast(PAGE_MESSAGES[res.error], 'error');
+      },
+    });
+    return added;
+  }
+
+  /** Grown-up corner → 📷: the iPad picker (Photo Library, Take Photo, Files), or "delete one" when full. */
+  async function chooseNewPage() {
+    if (!pageStore.available) return PG.Panels.toast(PAGE_MESSAGES.unavailable, 'error');
+    if ((await refreshPages()).length >= PG.PageStore.MAX) return managePages(true);
+    const input = $('#page-file');
+    input.value = '';
+    input.click();
+  }
+
+  /** Grown-up corner → 🗂: every picture with a 🗑. */
+  async function managePages(full = false) {
+    const view = PG.GrownUps.managePages({
+      pages: await refreshPages(),
+      full,
+      onDelete: async (id) => {
+        await deletePage(id);
+        view.render(app.pages);
+      },
+    });
+    return view;
+  }
+
+  /** Deletes a picture and its autosaved coloring. */
+  async function deletePage(id) {
+    await pageStore.remove(id);
+    await refreshPages();
+  }
+
   async function openGrownUps() {
     const settings = await getSettings();
     PG.GrownUps.open({
+      onAddPage: () => chooseNewPage(),
+      onPages: () => managePages(),
       isMuted: PG.Sound.isMuted,
       onSound: () => PG.Sound.setMuted(!PG.Sound.isMuted()),
       onBackup: () => backupArt(),
@@ -764,7 +843,8 @@
     artStore = new PG.ArtStore(db);
     autosave = new PG.Autosave(db, { encodeLayer });
     hints = new PG.HintStore(db);
-    Object.assign(window.PGApp, { artStore, db, autosave, hints });
+    pageStore = new PG.PageStore(db);
+    Object.assign(window.PGApp, { artStore, db, autosave, hints, pageStore });
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     return db;
   }
@@ -780,7 +860,7 @@
 
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
-    window.PGApp = { stage, app, actions, select, renderPalette, renderPicker, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt, saveArtwork, checkInstallHint, openGrownUps };
+    window.PGApp = { stage, app, actions, select, renderPalette, renderPicker, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt, saveArtwork, checkInstallHint, openGrownUps, addPage, refreshPages, deletePage };
     registerScreens();
     registerServiceWorker();
     window.PGApp.ready = openStorage();
@@ -793,6 +873,10 @@
       openGrownUps();
     });
     window.PGApp.ready.then(() => checkInstallHint()).catch(() => {});
+    $('#page-file').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) addPage(file);
+    });
     const flushNow = () => autosave.flush();
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') flushNow();

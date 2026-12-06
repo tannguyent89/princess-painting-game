@@ -52,6 +52,7 @@ const PRECACHE = [
   'js/ui/myart.js',
   'js/ui/grownups.js',
   'js/ui/hints.js',
+  'js/ui/pageimport.js',
   'js/ui/exporter.js',
   'script.js',
   'assets/icons/icon-512.png',

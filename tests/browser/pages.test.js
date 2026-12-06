@@ -193,4 +193,185 @@
       frame.remove();
     }
   });
+
+  // —— Task 4: adding pictures (grown-up corner) ——
+
+  /** A picture as a PNG Blob made in the app window: outlined boxes on white, optional gray level. */
+  async function pictureBlob(w, W, H, gray = 0) {
+    const c = w.document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const cx = c.getContext('2d');
+    cx.fillStyle = '#fff';
+    cx.fillRect(0, 0, W, H);
+    cx.strokeStyle = 'rgb(' + gray + ',' + gray + ',' + gray + ')';
+    cx.lineWidth = Math.max(2, Math.round(W / 300));
+    cx.strokeRect(W * 0.1, H * 0.1, W * 0.35, H * 0.8);
+    cx.strokeRect(W * 0.55, H * 0.1, W * 0.35, H * 0.8);
+    return new Promise((res) => c.toBlob(res, 'image/png'));
+  }
+
+  async function freshApp() {
+    const app = await openApp(1194, 834);
+    await app.w.PGApp.db.clear('pages');
+    await app.w.PGApp.refreshPages();
+    return app;
+  }
+
+  async function waitFor(fn, ms = 4000) {
+    for (let t = 0; t < ms; t += 25) {
+      const v = fn();
+      if (v) return v;
+      await sleep(25);
+    }
+    throw new Error('timed out waiting');
+  }
+
+  const inkCount = (canvas) => {
+    const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] < 128) n++;
+    return n;
+  };
+
+  test('a 4000×3000 picture becomes a 1350×900 page', async () => {
+    const { w, d, frame } = await freshApp();
+    try {
+      const adding = w.PGApp.addPage(await pictureBlob(w, 4000, 3000));
+      const yes = await waitFor(() => d.querySelector('.page-import .modal-actions .yes'));
+      const preview = d.querySelector('.page-import .import-preview');
+      assert.equal(preview.width, 1350);
+      assert.equal(preview.height, 900);
+      yes.click();
+      assert.equal(await adding, true);
+      const list = await w.PGApp.pageStore.list();
+      assert.equal(list.length, 1);
+      const rec = list[0];
+      assert.equal(rec.w, 1350);
+      assert.equal(rec.h, 900);
+      assert.ok(rec.ink instanceof w.Blob && rec.thumb instanceof w.Blob);
+      assert.deepEqual(Object.keys(rec).sort(), ['createdAt', 'h', 'id', 'ink', 'name', 'thumb', 'w'], 'only the line mask and thumbnail are kept');
+      const ink = await w.createImageBitmap(rec.ink);
+      assert.equal(ink.width, 1350);
+      const th = await w.createImageBitmap(rec.thumb);
+      assert.equal(th.width, 240);
+      assert.equal(th.height, 160);
+      assert.equal(w.PGApp.app.pages.length, 1, 'the app knows the new picture');
+      assert.ok(!d.querySelector('.page-import'), 'dialog closed');
+    } finally {
+      await w.PGApp.db.clear('pages');
+      frame.remove();
+    }
+  });
+
+  test('line strength changes the preview', async () => {
+    const { w, d, frame } = await freshApp();
+    try {
+      const adding = w.PGApp.addPage(await pictureBlob(w, 600, 900, 215));
+      const slider = await waitFor(() => d.querySelector('.page-import input[name="strength"]'));
+      const preview = d.querySelector('.page-import .import-preview');
+      slider.value = '5';
+      slider.dispatchEvent(new w.Event('input'));
+      await sleep(300);
+      const thin = inkCount(preview);
+      slider.value = '95';
+      slider.dispatchEvent(new w.Event('input'));
+      await sleep(300);
+      assert.ok(inkCount(preview) > thin, 'stronger finds more line: ' + thin + ' → ' + inkCount(preview));
+      d.querySelector('.page-import .modal-actions .no').click();
+      assert.equal(await adding, false);
+      assert.equal((await w.PGApp.pageStore.list()).length, 0, 'cancel stores nothing');
+    } finally {
+      frame.remove();
+    }
+  });
+
+  /** Holds the Home ⚙ for 2 s and returns the grown-up corner. */
+  async function openGrownUps(w, d) {
+    const gear = d.querySelector('#screen-home .gear');
+    const r = gear.getBoundingClientRect();
+    gear.dispatchEvent(new w.PointerEvent('pointerdown', { clientX: r.left + 5, clientY: r.top + 5, pointerId: 3, bubbles: true }));
+    await waitFor(() => d.querySelector('.grownups'), 4000);
+    gear.dispatchEvent(new w.PointerEvent('pointerup', { clientX: r.left + 5, clientY: r.top + 5, pointerId: 3, bubbles: true }));
+    await sleep(400); // the dialog's pop-in animation
+    return d.querySelector('.grownups');
+  }
+
+  test('the add button lives only in the grown-up corner', async () => {
+    const { w, d, frame } = await freshApp();
+    try {
+      assert.ok(!d.querySelector('#screen-home [data-grownup="add-page"]'));
+      const corner = await openGrownUps(w, d);
+      const add = corner.querySelector('[data-grownup="add-page"]');
+      assert.ok(add && rectOk(add, 56, 56), 'big add button in the corner');
+      assert.ok(corner.querySelector('[data-grownup="pages"]'), 'manage pictures button');
+      let clicked = false;
+      d.getElementById('page-file').click = () => (clicked = true);
+      add.click();
+      await sleep(50);
+      assert.equal(clicked, true, 'opens the iPad picture picker');
+      assert.equal(d.getElementById('page-file').getAttribute('accept'), 'image/*');
+    } finally {
+      frame.remove();
+    }
+  });
+
+  async function seedPages(w, n) {
+    const store = w.PGApp.pageStore;
+    const blob = await pictureBlob(w, 90, 135);
+    for (let i = 0; i < n; i++) await store.add({ name: 'Picture ' + (i + 1), w: 900, h: 1350, ink: blob, thumb: blob });
+    await w.PGApp.refreshPages();
+  }
+
+  test('the 31st picture asks to delete one first', async () => {
+    const { w, d, frame } = await freshApp();
+    try {
+      await seedPages(w, 30);
+      const corner = await openGrownUps(w, d);
+      let clicked = false;
+      d.getElementById('page-file').click = () => (clicked = true);
+      corner.querySelector('[data-grownup="add-page"]').click();
+      const manage = await waitFor(() => d.querySelector('.pages-manage'));
+      assert.equal(clicked, false, 'no picture picker');
+      assert.ok(manage.querySelector('.pages-limit'), 'says why');
+      assert.equal(manage.querySelectorAll('[data-delete-page]').length, 30);
+    } finally {
+      await w.PGApp.db.clear('pages');
+      frame.remove();
+    }
+  });
+
+  test('deleting a picture from the grown-up corner', async () => {
+    const { w, d, frame } = await freshApp();
+    try {
+      await seedPages(w, 2);
+      const corner = await openGrownUps(w, d);
+      corner.querySelector('[data-grownup="pages"]').click();
+      const manage = await waitFor(() => d.querySelector('.pages-manage'));
+      const btn = manage.querySelector('[data-delete-page]');
+      const id = btn.dataset.deletePage;
+      btn.click();
+      const yes = await waitFor(() => [...d.querySelectorAll('.modal')].pop().querySelector('.modal-actions .yes'));
+      yes.click();
+      await waitFor(() => w.PGApp.app.pages.length === 1);
+      assert.equal(await w.PGApp.pageStore.get(id), undefined);
+      await waitFor(() => d.querySelectorAll('.pages-manage [data-delete-page]').length === 1);
+    } finally {
+      await w.PGApp.db.clear('pages');
+      frame.remove();
+    }
+  });
+
+  test('a file that is not a picture shows a friendly message', async () => {
+    const { w, d, frame } = await freshApp();
+    try {
+      const res = await w.PGApp.addPage(new w.Blob(['hello'], { type: 'text/plain' }));
+      assert.equal(res, false);
+      assert.ok(!d.querySelector('.page-import'), 'no dialog');
+      assert.ok([...d.querySelectorAll('.toast')].some((t) => /couldn.t be opened/.test(t.textContent)));
+      assert.equal((await w.PGApp.pageStore.list()).length, 0);
+    } finally {
+      frame.remove();
+    }
+  });
 })();
