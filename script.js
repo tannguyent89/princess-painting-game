@@ -35,6 +35,7 @@
   /** UI state owned by the app shell (the stage owns painting state). */
   const app = {
     pages: [], // My Pictures: {id, name, w, h, createdAt, thumb} newest first
+    selectToken: 0, // bumped by every character/picture choice, so a slow picture load can't win a race
     query: '',
     category: 'all',
     characterId: null,
@@ -209,6 +210,7 @@
   function select(id, sessionId = id) {
     const pid = PG.PageStore.pageIdOf(id);
     if (pid) return selectPage(pid, sessionId);
+    app.selectToken++; // a picture still loading must not replace this choice
     const def = PG.Registry.byId(id);
     if (!def) return;
     if (app.challenge && (app.challenge.characterId !== id || sessionId !== id)) {
@@ -221,6 +223,18 @@
     $('#char-name').textContent = def.name;
     $('#char-role').textContent = def.role;
     renderStrip();
+  }
+
+  /** Autosaved My Pictures work not decoded yet: session id → load() (decoded when the picture is opened). */
+  const pendingRestore = new Map();
+
+  /** Decodes a session's autosaved work the first time it's needed, unless she has already started on it. */
+  async function hydrate(sessionId) {
+    const load = pendingRestore.get(sessionId);
+    if (!load) return;
+    pendingRestore.delete(sessionId);
+    const snap = await load();
+    if (stage.seed(sessionId, snap, { onlyIfUntouched: true })) lastSaved.set(sessionId, stage.sessions.get(sessionId).history.current());
   }
 
   /** Loaded My Pictures defs (each holds a full-size line image), at most PAGE_DEFS_KEPT. */
@@ -258,12 +272,15 @@
    * @returns {Promise<boolean>} false when the picture is gone (a character stays on screen)
    */
   async function selectPage(pageId, sessionId = PG.PageStore.sessionId(pageId)) {
+    const token = ++app.selectToken;
     let def = null;
     try {
       def = await getPageDef(pageId);
+      await hydrate(sessionId);
     } catch (e) {
-      def = null;
+      def = def || null;
     }
+    if (token !== app.selectToken) return false; // she picked something else meanwhile
     if (!def) {
       PG.Panels.toast(MISSING, 'error');
       if (!stage.def) select(PG.Registry.all()[0].id);
@@ -760,7 +777,8 @@
       PG.Sound.play('click');
     },
     'go-color': () => {
-      PG.Screens.show('picker');
+      // 🎨 always opens the characters, even after the 📷 tab was used
+      PG.Screens.show('picker', { category: app.pickerCategory === 'mine' ? 'all' : app.pickerCategory || 'all' });
       PG.Sound.play('click');
     },
     'dismiss-install': () => {
@@ -954,6 +972,7 @@
     await autosave.cancel(sid); // a queued save must not write the picture's work back
     lastSaved.delete(sid);
     await pageStore.remove(id);
+    pendingRestore.delete(sid);
     pageDefs.delete(id);
     stage.sessions.clear(sid);
     if (stage.def && stage.def.id === sid) select(PG.Registry.all()[0].id);
@@ -1009,9 +1028,13 @@
       },
       regions: (def) => (def.kind === 'page' ? [] : PG.Registry.regions(def)),
     };
-    const restored = await autosave.restoreAll(lookup, decodeLayer);
-    for (const [sid, { snapshot }] of Object.entries(restored)) {
-      if (stage.seed(sid, snapshot, { onlyIfUntouched: true })) lastSaved.set(sid, stage.sessions.get(sid).history.current());
+    // pictures' layers are ~5 MB each in memory: decode them when the picture is opened, not at launch
+    const restored = await autosave.restoreAll(lookup, decodeLayer, { lazy: (sid, characterId) => !!PG.PageStore.pageIdOf(characterId) });
+    for (const [sid, { snapshot, load }] of Object.entries(restored)) {
+      if (load) {
+        const h = stage.sessions.map.has(sid) && stage.sessions.get(sid).history;
+        if (!h || (!h.canUndo() && !h.canRedo())) pendingRestore.set(sid, load);
+      } else if (stage.seed(sid, snapshot, { onlyIfUntouched: true })) lastSaved.set(sid, stage.sessions.get(sid).history.current());
     }
     autosaveReady = true;
   }

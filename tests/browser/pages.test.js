@@ -4,7 +4,7 @@
 
   /**
    * A page def made in the app window: two outlined boxes side by side (6 px lines).
-   * gap: a 60-px break in the left box's left side.
+   * gap: a 6-px break in the left box's left side.
    */
   window.makePageDef = function (w, opts = {}) {
     const W = opts.w || 900;
@@ -22,8 +22,8 @@
       cx.fillRect(x1 - 6, y0, 6, y1 - y0);
       const mid = (y0 + y1) / 2;
       if (gap) {
-        cx.fillRect(x0, y0, 6, mid - 30 - y0);
-        cx.fillRect(x0, mid + 30, 6, y1 - mid - 30);
+        cx.fillRect(x0, y0, 6, mid - 3 - y0); // a 6-px break: small enough that it is surely a gap
+        cx.fillRect(x0, mid + 3, 6, y1 - mid - 3);
       } else cx.fillRect(x0, y0, 6, y1 - y0);
     };
     box(Math.round(W * 0.1), Math.round(H * 0.2), Math.round(W * 0.45), Math.round(H * 0.8), opts.gap);
@@ -547,6 +547,89 @@
     } finally {
       await cleanPages(w);
       frame.remove();
+    }
+  });
+
+  // —— final review fixes ——
+
+  test('after visiting 📷, the 🎨 tile still opens the characters', async () => {
+    const { w, d, frame } = await pagesApp();
+    try {
+      d.querySelector('[data-action="go-pages"]').click();
+      await waitFor(() => d.querySelector('#picker .chip[data-category="mine"].active'));
+      await w.PG.Screens.show('home');
+      d.querySelector('[data-action="go-color"]').click();
+      await waitFor(() => d.querySelectorAll('#picker .char-card:not(.page-card)').length === 10);
+      assert.ok(!d.querySelector('#picker .page-empty'));
+    } finally {
+      frame.remove();
+    }
+  });
+
+  test('a quick character tap after ▶ is not replaced by the picture', async () => {
+    const { w, frame } = await pagesApp();
+    try {
+      const [id] = await seedRealPages(w, 1);
+      const loading = w.PGApp.selectPage(id); // decoding takes a moment
+      w.PGApp.select('mochi');
+      await loading;
+      await sleep(50);
+      assert.equal(w.PGApp.stage.def.id, 'mochi');
+    } finally {
+      await cleanPages(w);
+      frame.remove();
+    }
+  });
+
+  test('saved picture work is decoded only when the picture is opened', async () => {
+    let app = await pagesApp();
+    let id;
+    try {
+      [id] = await seedRealPages(app.w, 1);
+      await openPage(app.w, id);
+      await tapPage(app.w, app.w.PGApp.stage, 250, 675);
+      await app.w.PGApp.autosave.flush();
+      app.frame.remove();
+      app = await openApp(1194, 834);
+      assert.ok(!app.w.PGApp.stage.sessions.map.has('page-' + id), 'not decoded at launch');
+      await openPage(app.w, id);
+      assert.equal(app.w.PGApp.stage.layers().fillCanvas.getContext('2d').getImageData(250, 675, 1, 1).data[3], 255, 'decoded on open');
+      assert.equal(app.w.PGApp.stage.canUndo(), false, 'restored, not an undo step');
+    } finally {
+      await cleanPages(app.w);
+      app.frame.remove();
+    }
+  });
+
+  test('tapping the open background of a frameless picture colors it', async () => {
+    const app = await openApp(1194, 834);
+    try {
+      const { w } = app;
+      const stage = w.PGApp.stage;
+      await w.PG.Screens.show('color');
+      w.PG.Hints.hide(app.d.getElementById('screen-color'));
+      w.PGApp.setTool('fill');
+      stage.setColor('#00ff00');
+      // a tall figure with arms: its lines span most of the page, the background is open all around
+      const W = 900, H = 1350;
+      const c = w.document.createElement('canvas');
+      c.width = W;
+      c.height = H;
+      const cx = c.getContext('2d');
+      cx.fillStyle = '#fff';
+      cx.fillRect(0, 0, W, H);
+      cx.strokeStyle = '#000';
+      cx.lineWidth = 6;
+      cx.strokeRect(400, 60, 100, 1230);
+      cx.strokeRect(80, 600, 740, 80);
+      const LA = w.PG.LineArt;
+      const ink = new w.ImageData(LA.maskToInk(LA.prepare(cx.getImageData(0, 0, W, H).data, W, H, 50), W, H), W, H);
+      stage.load({ id: 'page-frameless', kind: 'page', name: 'x', w: W, h: H, ink });
+      await tapPage(w, stage, 150, 200);
+      assert.equal(stage.layers().fillCanvas.getContext('2d').getImageData(150, 200, 1, 1).data[3], 255, 'background colored');
+      assert.ok(!app.d.querySelector('.hint-gap'), 'no gap hint');
+    } finally {
+      app.frame.remove();
     }
   });
 })();

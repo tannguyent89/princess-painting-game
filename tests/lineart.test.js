@@ -192,3 +192,40 @@ test('labelling a full-size page does not overflow the stack', () => {
   const an = LineArt.analyze(LineArt.toMask(t.rgba, 1350, 900), 1350, 900);
   assert.ok(an.sizes.length > 1);
 });
+
+test('a dark shadow can be cleared with the line-strength slider', () => {
+  const W = 300;
+  const t = img(W, W);
+  // paper darkens 200 → 70 left to right (a strong hand shadow), a 2-px line 90 darker
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) t.set(x, y, Math.round(200 - (130 * x) / W));
+  for (let x = 0; x < W; x++) for (let y = 150; y < 152; y++) t.set(x, y, Math.max(0, Math.round(200 - (130 * x) / W) - 90));
+  const m = LineArt.toMask(t.rgba, W, W, 15);
+  let other = 0;
+  let lineHits = 0;
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) if ((y < 149 || y > 152) && m[y * W + x]) other++;
+  for (let x = 0; x < W; x++) if (m[150 * W + x] || m[151 * W + x]) lineHits++;
+  assert.ok(other < W * W * 0.01, 'shaded paper stays white at low strength: ' + other);
+  assert.ok(lineHits >= W * 0.98, 'the line is still found: ' + lineHits);
+});
+
+test('a tap in open background is not a leak; a small broken outline is', () => {
+  // frameless page: a tall thin figure spanning most of the page, background open all around
+  const W = 200, H = 300;
+  const t = img(W, H);
+  t.box(20, 10, 180, 290, 2); // lines span ~85 % of the page
+  t.rect(20, 150, 180, 152); // splits it: two enclosed halves, background outside is the thin border
+  const fig = img(W, H);
+  fig.box(90, 10, 110, 290, 2); // a tall thin figure: line box ≈ 10 % wide, but tall
+  fig.box(20, 140, 180, 160, 2); // arms reaching both sides: line box now spans most of the page
+  const an = LineArt.analyze(LineArt.prepare(fig.rgba, W, H, 50), W, H);
+  const bg = an.labels[5 * W + 5];
+  assert.equal(LineArt.isLeak(an, bg), true, 'by size alone the background looks like a leak');
+  assert.equal(LineArt.isRealLeak(an, 5, 5), false, 'but closing small gaps does not enclose it: it is background');
+  // a big box with a 5-px break: closing the break encloses the tap point → a real leak
+  const gap = img(W, H);
+  gap.box(10, 10, 190, 290, 2, 0, [148, 153]);
+  const an2 = LineArt.analyze(LineArt.prepare(gap.rgba, W, H, 50), W, H);
+  const inside = an2.labels[150 * W + 100];
+  assert.equal(LineArt.isLeak(an2, inside), true);
+  assert.equal(LineArt.isRealLeak(an2, 100, 150), true);
+});

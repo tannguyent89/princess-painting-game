@@ -202,3 +202,20 @@ test('cancel drops a pending save so a deleted picture is not written back', asy
   assert.equal(await db.get('autosave', 'page-p1'), undefined);
   assert.ok(await db.get('autosave', 'luna'), 'other saves still happen');
 });
+
+test('lazy sessions are decoded only when asked for', async () => {
+  const PG = loadPG(CORE, { Blob, setTimeout, clearTimeout, WeakMap });
+  const db = await PG.DB.open(PG.DB.memoryBackend());
+  await db.put('autosave', { id: 'page-p1', characterId: 'page-p1', fills: {}, background: 'stars', paint: null, fill: new Blob(['f']), fillColors: ['#ff0000'], savedAt: 'x' });
+  await db.put('autosave', { id: 'luna', fills: {}, background: 'white', paint: new Blob(['p']), savedAt: 'x' });
+  const lookup = { byId: (id) => (id === 'page-p1' ? { id, kind: 'page', w: 1350, h: 900 } : PG.Registry.byId(id)), regions: (d) => (d.kind === 'page' ? [] : PG.Registry.regions(d)) };
+  let decodes = 0;
+  const out = await new PG.Autosave(db).restoreAll(lookup, async (b, w, h) => (decodes++, { kind: 'full', W: w, H: h }), { lazy: (sid, characterId) => characterId.startsWith('page-') });
+  assert.equal(decodes, 1, 'only the character was decoded');
+  assert.equal(out['page-p1'].snapshot, null);
+  const snap = await out['page-p1'].load();
+  assert.equal(decodes, 2);
+  assert.equal(snap.fill.W, 1350);
+  assert.equal(snap.background, 'stars');
+  assert.deepEqual(snap.fillColors, ['#ff0000']);
+});

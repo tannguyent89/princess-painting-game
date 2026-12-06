@@ -427,7 +427,8 @@
         this.onAction('nofill');
         return;
       }
-      if (PG.LineArt.isLeak(an, label)) {
+      // a huge fill is only refused when a small break in an outline caused it (open background fills)
+      if (PG.LineArt.isLeak(an, label) && PG.LineArt.isRealLeak(an, p.x, p.y)) {
         this.onAction('leak');
         return;
       }

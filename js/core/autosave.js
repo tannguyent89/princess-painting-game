@@ -119,9 +119,12 @@
      * @param {{byId: Function, regions: Function}} registry PG.Registry, or a lookup that also knows
      *        My Pictures (byId('page-…') → {id, kind: 'page', w, h}, regions → [])
      * @param {(blob: Blob, w: number, h: number) => Promise<object|null>} decodeLayer PNG Blob → PaintRef of that size
-     * @returns {Promise<Object<string, {characterId: string, snapshot: object}>>} by session id
+     * @param {{lazy?: (sessionId: string, characterId: string) => boolean}} [opts] lazy sessions are not
+     *        decoded now: they come back as {characterId, snapshot: null, load: () => Promise<snapshot>}
+     *        (a 1350×900 layer is ~5 MB in memory, so My Pictures are decoded when opened)
+     * @returns {Promise<Object<string, {characterId: string, snapshot: object|null, load?: Function}>>} by session id
      */
-    async restoreAll(registry, decodeLayer) {
+    async restoreAll(registry, decodeLayer, opts = {}) {
       if (!this.enabled) return {};
       let records = [];
       try {
@@ -147,10 +150,14 @@
             return null; // a damaged image never blocks the rest of the picture
           }
         };
-        const paint = await decode(rec.paint);
-        const fill = await decode(rec.fill);
+        const build = async () => {
+          const paint = await decode(rec.paint);
+          const fill = await decode(rec.fill);
+          return { fills, background, paint, strokeColors: paint ? rec.strokeColors || [] : [], fill, fillColors: fill ? rec.fillColors || [] : [] };
+        };
         const background = typeof rec.background === 'string' ? rec.background : 'white';
-        out[rec.id] = { characterId, snapshot: { fills, background, paint, strokeColors: paint ? rec.strokeColors || [] : [], fill, fillColors: fill ? rec.fillColors || [] : [] } };
+        if (opts.lazy && opts.lazy(rec.id, characterId)) out[rec.id] = { characterId, snapshot: null, load: build };
+        else out[rec.id] = { characterId, snapshot: await build() };
       }
       return out;
     }

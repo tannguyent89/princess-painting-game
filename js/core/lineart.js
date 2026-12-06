@@ -9,6 +9,8 @@
  * and photo shadows don't turn into black blobs), then lines thickened by 1 px so a small
  * break in an outline doesn't let the bucket leak.
  *
+ * A big fill is only a leak when closing small gaps would enclose the tapped point (isRealLeak).
+ *
  * Coloring: the open (non-line) pixels are labelled once into connected areas; the bucket
  * fills the area under the finger, the completion meter measures how much of the enclosed
  * area is colored.
@@ -22,7 +24,10 @@
   const LEAK = 0.7; // a fill over this share of the open page is a leak
   const MOSTLY_EMPTY = 0.3; // a drawing whose lines span less than this share of the page
   const RADIUS = 12; // local-mean window is (2R+1)²
-  const DARK = 90; // always ink, whatever the surroundings
+  // always ink, whatever the surroundings, below this gray: 30 + strength (80 by default), so a
+  // dark photo shadow can be cleared by sliding the strength down
+  const darkFor = (strength) => 30 + strength;
+  const CLOSE_PX = 4; // gaps up to ~2×this wide count as broken outlines (see isRealLeak)
 
   /**
    * Page size for a picture and where to draw it: aspect kept, centred inside the margin.
@@ -60,7 +65,9 @@
         sum[(y + 1) * W1 + x + 1] = sum[y * W1 + x + 1] + row;
       }
     }
-    const offset = 32 - 0.28 * Math.max(0, Math.min(100, strength));
+    const st = Math.max(0, Math.min(100, strength));
+    const offset = 32 - 0.28 * st;
+    const DARK = darkFor(st);
     const mask = new Uint8Array(n);
     for (let y = 0; y < h; y++) {
       const y0 = Math.max(0, y - RADIUS);
@@ -230,6 +237,22 @@
     return lineArea >= MOSTLY_EMPTY * an.w * an.h;
   }
 
+  /**
+   * Whether a fill that isLeak() flagged really leaks through a small break in an outline:
+   * closing gaps (lines grown CLOSE_PX more) encloses the tapped point. Open background around a
+   * frameless drawing stays open, so tapping it fills the background instead of showing the gap hint.
+   * The closed analysis is computed on first use and kept on the analysis.
+   */
+  function isRealLeak(an, x, y) {
+    if (!an.closed) {
+      let m = an.mask;
+      for (let i = 0; i < CLOSE_PX; i++) m = thicken(m, an.w, an.h);
+      an.closed = analyze(m, an.w, an.h);
+    }
+    const label = regionAt(an.closed, x, y);
+    return label > 0 && !an.closed.outside[label];
+  }
+
   /** @returns {number} 0–100: share of the counted (enclosed) area that has color */
   function completion(an, fillRgba) {
     const flag = new Uint8Array(an.sizes.length);
@@ -245,5 +268,5 @@
     return Math.round((100 * colored) / total);
   }
 
-  PG.LineArt = { PAGE, MIN_REGION, LEAK, fit, toMask, thicken, prepare, maskToInk, inkToMask, analyze, regionAt, regionPixels, isLeak, completion };
+  PG.LineArt = { PAGE, MIN_REGION, LEAK, fit, toMask, thicken, prepare, maskToInk, inkToMask, analyze, regionAt, regionPixels, isLeak, isRealLeak, completion };
 })(typeof window !== 'undefined' ? window : globalThis);
