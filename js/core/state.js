@@ -1,6 +1,8 @@
 /**
  * state.js — Pure functions over Snapshot objects, plus per-character sessions.
- * Snapshot = { fills: {regionId: Fill}, paint: PaintRef|null, background: string, strokeColors: string[] }
+ * Snapshot = { fills: {regionId: Fill}, paint: PaintRef|null, fill: PaintRef|null, fillColors: string[],
+ *              background: string, strokeColors: string[] }
+ * fill is the bucket layer of a grown-up's own picture (My Pictures); characters use fills instead.
  * strokeColors lists the colors of strokes currently visible in the paint layer (lowercase hex or 'rainbow').
  */
 (function (root) {
@@ -9,7 +11,7 @@
 
   /** @returns {object} a blank snapshot */
   function empty() {
-    return { fills: {}, paint: null, background: 'white', strokeColors: [] };
+    return { fills: {}, paint: null, fill: null, fillColors: [], background: 'white', strokeColors: [] };
   }
 
   /** @returns {object} copy of snap with one region filled */
@@ -48,9 +50,18 @@
     return { ...snap, paint, strokeColors };
   }
 
+  /**
+   * Records a bucket fill on a picture's fill layer.
+   * @param {string|string[]} color hex (a gradient passes both ends)
+   */
+  function withLayerFill(snap, fill, color) {
+    const add = [].concat(color).map((c) => String(c).toLowerCase());
+    return { ...snap, fill, fillColors: [...new Set((snap.fillColors || []).concat(add))] };
+  }
+
   /** @returns {string[]} every color visible in the picture: fills (gradient ends) and strokes */
   function usedColors(snap) {
-    const out = new Set(snap.strokeColors || []);
+    const out = new Set((snap.strokeColors || []).concat(snap.fillColors || []));
     for (const f of Object.values(snap.fills)) {
       if (typeof f === 'string') out.add(f.toLowerCase());
       else if (f && f.type === 'gradient') {
@@ -78,7 +89,7 @@
     return { ...snap, fills };
   }
 
-  PG.State = { empty, withFill, withTheme, withBackground, withPaint, withStroke, usedColors, completion, randomize };
+  PG.State = { empty, withLayerFill, withFill, withTheme, withBackground, withPaint, withStroke, usedColors, completion, randomize };
 
   /** Keeps an independent undo history per character for the session. */
   class SessionStore {

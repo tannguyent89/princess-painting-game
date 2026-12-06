@@ -273,31 +273,33 @@
 
   const SIZE = PG.Stage.SIZE;
 
-  /** PaintRef → PNG Blob, rendered off-screen (the live canvas may show another character). */
-  function encodePaint(snap) {
+  /** Layer PaintRef (brush or picture fill) → PNG Blob, rendered off-screen at the layer's own size. */
+  function encodeLayer(ref) {
+    const W = ref.W || SIZE.w;
+    const H = ref.H || SIZE.h;
     const c = document.createElement('canvas');
-    c.width = SIZE.w;
-    c.height = SIZE.h;
+    c.width = W;
+    c.height = H;
     const cx = c.getContext('2d');
-    const img = cx.createImageData(SIZE.w, SIZE.h);
-    PG.Paint.render(snap.paint, img.data, SIZE.w, SIZE.h);
+    const img = cx.createImageData(W, H);
+    PG.Paint.render(ref, img.data, W, H);
     cx.putImageData(img, 0, 0);
     // toPng falls back if toBlob stalls in a background page; the canvas is freed either way
     return PG.Exporter.toPng(c).finally(() => PG.Exporter.release(c));
   }
 
-  /** PNG Blob → PaintRef */
-  async function decodePaint(blob) {
+  /** PNG Blob → PaintRef of a W×H layer */
+  async function decodeLayer(blob, W = SIZE.w, H = SIZE.h) {
     const bmp = await createImageBitmap(blob);
     const c = document.createElement('canvas');
-    c.width = SIZE.w;
-    c.height = SIZE.h;
+    c.width = W;
+    c.height = H;
     const cx = c.getContext('2d', { willReadFrequently: true });
-    cx.drawImage(bmp, 0, 0, SIZE.w, SIZE.h);
+    cx.drawImage(bmp, 0, 0, W, H);
     if (bmp.close) bmp.close();
-    const data = cx.getImageData(0, 0, SIZE.w, SIZE.h).data;
+    const data = cx.getImageData(0, 0, W, H).data;
     c.width = c.height = 0;
-    return PG.Paint.full(SIZE.w, SIZE.h, data);
+    return PG.Paint.full(W, H, data);
   }
 
   /** Ignores repeat calls for the same key while one is still running (double taps). */
@@ -362,7 +364,7 @@
     if (state.paint) {
       try {
         const blob = state.paint instanceof Blob ? state.paint : await (await fetch(state.paint)).blob();
-        base.paint = await decodePaint(blob);
+        base.paint = await decodeLayer(blob);
       } catch (err) {
         PG.Panels.toast("Oops! That picture couldn't be opened", 'error');
       }
@@ -758,7 +760,7 @@
   async function openStorage() {
     db = await PG.DB.openDefault();
     artStore = new PG.ArtStore(db);
-    autosave = new PG.Autosave(db, { encodePaint });
+    autosave = new PG.Autosave(db, { encodeLayer });
     hints = new PG.HintStore(db);
     Object.assign(window.PGApp, { artStore, db, autosave, hints });
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -767,7 +769,7 @@
 
   /** Brings back every character's last picture, then starts autosaving changes. */
   async function restoreWork() {
-    const restored = await autosave.restoreAll(PG.Registry, decodePaint);
+    const restored = await autosave.restoreAll(PG.Registry, decodeLayer);
     for (const [sid, { snapshot }] of Object.entries(restored)) {
       if (stage.seed(sid, snapshot, { onlyIfUntouched: true })) lastSaved.set(sid, stage.sessions.get(sid).history.current());
     }

@@ -61,17 +61,19 @@
     return PG.DB.STORES.every((s) => doc.stores[s] === undefined || (Array.isArray(doc.stores[s]) && doc.stores[s].every((r) => r && typeof r.id === 'string')));
   }
 
+  const optBlob = (v) => v === null || v === undefined || isBlob(v);
   const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
   /** Shape checks per store, run on decoded records so a broken record never reaches the device. */
   const RECORD_OK = {
     art: (r) => typeof r.characterId === 'string' && isBlob(r.thumb) && isBlob(r.png) && isObj(r.state) && isObj(r.state.fills),
-    autosave: (r) => isObj(r.fills) && (r.paint === null || r.paint === undefined || isBlob(r.paint)),
+    autosave: (r) => isObj(r.fills) && optBlob(r.paint) && optBlob(r.fill),
     progress: () => true,
+    pages: (r) => Number.isInteger(r.w) && Number.isInteger(r.h) && isBlob(r.ink) && isBlob(r.thumb),
   };
 
   /** An autosave with nothing in it (just looked at, never colored) may be replaced by a backup. */
-  const isBlankAutosave = (r) => !r.paint && (!r.fills || Object.keys(r.fills).length === 0);
+  const isBlankAutosave = (r) => !r.paint && !r.fill && (!r.fills || Object.keys(r.fills).length === 0);
 
   /**
    * Imports a backup. Decodes and checks every record before writing anything; merges by id

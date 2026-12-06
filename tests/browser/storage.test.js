@@ -40,4 +40,23 @@
       for (const k of await caches.keys()) if (k.startsWith('idol-hunters-')) await caches.delete(k);
     }
   });
+
+  test('database upgrades to version 2 keeping old pictures', async () => {
+    const name = 'idol-hunters-upgrade-test';
+    await new Promise((res) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = res; });
+    const v1 = PG.DB.idbBackend(name, 1);
+    await v1.open();
+    await v1.put('art', { id: 'old', n: 1 });
+    v1.close();
+    const v2 = PG.DB.idbBackend(name, 2);
+    await v2.open();
+    try {
+      assert.equal((await v2.get('art', 'old')).n, 1, 'old picture kept');
+      await v2.put('pages', { id: 'p', w: 900, h: 1350 });
+      assert.equal((await v2.get('pages', 'p')).w, 900);
+    } finally {
+      v2.close();
+      indexedDB.deleteDatabase(name);
+    }
+  });
 })();

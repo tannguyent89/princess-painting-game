@@ -1,10 +1,11 @@
 /**
  * autosave.js — Saves every character's current picture to the DB ("autosave" store)
  * shortly after each change and immediately when the app is hidden, then restores
- * them all on the next launch. Undo history is not persisted.
+ * them all on the next launch. Undo history is not persisted. Two raster layers are saved as PNGs:
+ * the brush layer (paint) and, for a grown-up's own picture, the bucket layer (fill).
  *
- * iPad Safari freezes a hidden page quickly, so the slow part (PNG-encoding the brush
- * layer) starts as soon as a change is scheduled and is reused for later fill-only
+ * iPad Safari freezes a hidden page quickly, so the slow part (PNG-encoding the layers)
+ * starts as soon as a change is scheduled and is reused for later fill-only
  * changes; the hidden-page flush then only has to write.
  */
 (function (root) {
@@ -15,7 +16,7 @@
     /**
      * @param {object} db from PG.DB.open
      * @param {{delayMs?: number, setTimer?: Function, clearTimer?: Function,
-     *          encodePaint?: (snap: object) => Promise<Blob|null>}} [opts]
+     *          encodeLayer?: (ref: object) => Promise<Blob|null>}} [opts]
      *        timers and the encoder are injectable for tests
      */
     constructor(db, opts = {}) {
@@ -23,7 +24,7 @@
       this.delayMs = opts.delayMs !== undefined ? opts.delayMs : 1000;
       this.setTimer = opts.setTimer || ((fn, ms) => setTimeout(fn, ms));
       this.clearTimer = opts.clearTimer || ((id) => clearTimeout(id));
-      this.encodePaint = opts.encodePaint || (async () => null);
+      this.encodeLayer = opts.encodeLayer || (async () => null);
       this.pending = new Map(); // characterId → snapshot waiting to be written
       this.timers = new Map();
       this.chains = new Map(); // characterId → promise of the last write, so writes land in order
@@ -34,19 +35,19 @@
       return !!this.db && this.db.available;
     }
 
-    /** Encodes a paint state once; later snapshots sharing it reuse the same promise. */
-    _encode(snap) {
-      if (!snap.paint) return Promise.resolve(null);
-      if (!this.encoded.has(snap.paint)) {
+    /** Encodes a layer state (PaintRef) once; later snapshots sharing it reuse the same promise. */
+    _encode(ref) {
+      if (!ref) return Promise.resolve(null);
+      if (!this.encoded.has(ref)) {
         let p;
         try {
-          p = Promise.resolve(this.encodePaint(snap)); // start now, synchronously
+          p = Promise.resolve(this.encodeLayer(ref)); // start now, synchronously
         } catch (e) {
           p = Promise.resolve(null);
         }
-        this.encoded.set(snap.paint, p.catch(() => null));
+        this.encoded.set(ref, p.catch(() => null));
       }
-      return this.encoded.get(snap.paint);
+      return this.encoded.get(ref);
     }
 
     /**
@@ -57,7 +58,8 @@
      */
     schedule(sessionId, snap, characterId) {
       if (!this.enabled) return;
-      this._encode(snap); // start the slow part now
+      this._encode(snap.paint); // start the slow part now
+      this._encode(snap.fill);
       this.pending.set(sessionId, { snap, characterId: characterId || sessionId });
       if (this.timers.has(sessionId)) this.clearTimer(this.timers.get(sessionId));
       this.timers.set(sessionId, this.setTimer(() => this._write(sessionId), this.delayMs));
@@ -70,13 +72,13 @@
       this.timers.delete(sessionId);
       if (!job) return this.chains.get(sessionId) || Promise.resolve();
       const { snap, characterId } = job;
-      const encoding = this._encode(snap);
+      const encoding = Promise.all([this._encode(snap.paint), this._encode(snap.fill)]);
       const prev = this.chains.get(sessionId) || Promise.resolve();
       const next = prev.then(async () => {
         try {
-          const paint = await encoding;
-          // a brush layer that failed to encode must not replace a good save with a blank one
-          if (snap.paint && !paint) return;
+          const [paint, fill] = await encoding;
+          // a layer that failed to encode must not replace a good save with a blank one
+          if ((snap.paint && !paint) || (snap.fill && !fill)) return;
           await this.db.put('autosave', {
             id: sessionId,
             characterId,
@@ -84,6 +86,8 @@
             background: snap.background,
             paint,
             strokeColors: paint ? snap.strokeColors || [] : [],
+            fill,
+            fillColors: fill ? snap.fillColors || [] : [],
             savedAt: new Date().toISOString(),
           });
         } catch (e) {
@@ -101,11 +105,12 @@
     }
 
     /**
-     * @param {{byId: Function, regions: Function}} registry PG.Registry
-     * @param {(blob: Blob) => Promise<object|null>} decodePaint PNG Blob → PaintRef
+     * @param {{byId: Function, regions: Function}} registry PG.Registry, or a lookup that also knows
+     *        My Pictures (byId('page-…') → {id, kind: 'page', w, h}, regions → [])
+     * @param {(blob: Blob, w: number, h: number) => Promise<object|null>} decodeLayer PNG Blob → PaintRef of that size
      * @returns {Promise<Object<string, {characterId: string, snapshot: object}>>} by session id
      */
-    async restoreAll(registry, decodePaint) {
+    async restoreAll(registry, decodeLayer) {
       if (!this.enabled) return {};
       let records = [];
       try {
@@ -121,16 +126,20 @@
         const known = new Set(registry.regions(def).map((r) => r.id));
         const fills = {};
         for (const [id, f] of Object.entries(rec.fills || {})) if (known.has(id) && validFill(f)) fills[id] = f;
-        let paint = null;
-        if (rec.paint) {
+        const W = def.w || 900;
+        const H = def.h || 1350;
+        const decode = async (blob) => {
+          if (!blob) return null;
           try {
-            paint = await decodePaint(rec.paint);
+            return await decodeLayer(blob, W, H);
           } catch (e) {
-            paint = null; // a damaged image never blocks the rest of the picture
+            return null; // a damaged image never blocks the rest of the picture
           }
-        }
+        };
+        const paint = await decode(rec.paint);
+        const fill = await decode(rec.fill);
         const background = typeof rec.background === 'string' ? rec.background : 'white';
-        out[rec.id] = { characterId, snapshot: { fills, background, paint, strokeColors: paint ? rec.strokeColors || [] : [] } };
+        out[rec.id] = { characterId, snapshot: { fills, background, paint, strokeColors: paint ? rec.strokeColors || [] : [], fill, fillColors: fill ? rec.fillColors || [] : [] } };
       }
       return out;
     }

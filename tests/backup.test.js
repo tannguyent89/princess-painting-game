@@ -78,3 +78,31 @@ test('an empty autosave on this device does not block the backup\'s picture', as
   await PG.Backup.import(dst, file);
   assert.equal((await dst.get('autosave', 'luna')).fills.y, '#000', 'backup autosave replaced the blank one');
 });
+
+test('backup round-trips pages and accepts old backups', async () => {
+  const PG = load();
+  const src = await PG.DB.open(PG.DB.memoryBackend());
+  await src.put('pages', { id: 'p1', name: 'Picture 1', createdAt: 'x', w: 1350, h: 900, ink: new Blob(['ink-bytes'], { type: 'image/png' }), thumb: new Blob(['th'], { type: 'image/png' }) });
+  await src.put('autosave', { id: 'page-p1', characterId: 'page-p1', fills: {}, paint: null, fill: new Blob(['fill'], { type: 'image/png' }) });
+  const dst = await PG.DB.open(PG.DB.memoryBackend());
+  assert.deepEqual(await PG.Backup.import(dst, await PG.Backup.export(src)), { ok: true, added: 0 });
+  const page = await dst.get('pages', 'p1');
+  assert.equal(page.ink.size, 9);
+  assert.equal(page.w, 1350);
+  assert.equal(await (await dst.get('autosave', 'page-p1')).fill.text(), 'fill');
+  const old = new Blob([JSON.stringify({ app: 'idol-hunters', version: 1, stores: { art: [], autosave: [], progress: [] } })]);
+  assert.equal((await PG.Backup.import(dst, old)).ok, true);
+  const doc = JSON.parse(await (await PG.Backup.export(src)).text());
+  delete doc.stores.pages[0].ink;
+  assert.deepEqual(await PG.Backup.import(await PG.DB.open(PG.DB.memoryBackend()), new Blob([JSON.stringify(doc)])), { ok: false, error: 'invalid' });
+});
+
+test('an autosave with picture fills is not blank', async () => {
+  const PG = load();
+  const src = await PG.DB.open(PG.DB.memoryBackend());
+  await src.put('autosave', { id: 'page-p1', fills: {}, paint: null, fill: new Blob(['backup']) });
+  const dst = await PG.DB.open(PG.DB.memoryBackend());
+  await dst.put('autosave', { id: 'page-p1', fills: {}, paint: null, fill: new Blob(['mine']) });
+  await PG.Backup.import(dst, await PG.Backup.export(src));
+  assert.equal(await (await dst.get('autosave', 'page-p1')).fill.text(), 'mine', 'colored picture kept');
+});

@@ -25,7 +25,7 @@ test('stores are independent', async () => {
   const db = await DB.open(DB.memoryBackend());
   await db.put('art', { id: 'x' });
   assert.equal(await db.get('autosave', 'x'), undefined);
-  assert.deepEqual(DB.STORES, ['art', 'autosave', 'progress']);
+  assert.deepEqual(DB.STORES, ['art', 'autosave', 'progress', 'pages']);
 });
 
 test('db with failing backend reports unavailable', async () => {

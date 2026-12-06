@@ -63,3 +63,23 @@ test('full() wraps a whole buffer', () => {
   Paint.render(null, out, W, H);
   assert.equal(out.reduce((a, b) => a + b, 0), 0);
 });
+
+test('every ref carries the whole layer size', () => {
+  let ref = null;
+  for (let i = 0; i < Paint.KEYFRAME_EVERY + 2; i++) {
+    ref = Paint.next(ref, W, H, { x: 0, y: 0, w: 2, h: 2 }, (r) => readRect(canvasWith([[0, 0, 2, 2, i + 1]]), r));
+    assert.equal(ref.W, W);
+    assert.equal(ref.H, H);
+  }
+  const f = Paint.full(30, 20, new Uint8ClampedArray(30 * 20 * 4));
+  assert.equal(f.W, 30);
+  assert.equal(f.H, 20);
+});
+
+test('a landscape layer renders', () => {
+  const LW = 30, LH = 20;
+  const p = Paint.patch(null, LW, LH, { x: 29, y: 19, w: 1, h: 1 }, new Uint8ClampedArray([9, 0, 0, 255]));
+  const out = new Uint8ClampedArray(LW * LH * 4);
+  Paint.render(p, out, LW, LH);
+  assert.equal(out[(19 * LW + 29) * 4], 9);
+});

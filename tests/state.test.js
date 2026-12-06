@@ -67,3 +67,21 @@ test('usedColors merges fills, gradients and visible strokes', () => {
   const snap = { ...State.empty(), fills: { a: '#FF0000', b: { type: 'gradient', from: '#00FF00', to: '#0000FF', angle: 90 } }, strokeColors: ['rainbow'] };
   assert.deepEqual(State.usedColors(snap).slice().sort(), ['#0000ff', '#00ff00', '#ff0000', 'rainbow']);
 });
+
+test('a blank snapshot has an empty picture fill layer', () => {
+  const PG = load();
+  const e = PG.State.empty();
+  assert.equal(e.fill, null);
+  assert.deepEqual(e.fillColors, []);
+});
+
+test('withLayerFill records the fill and its color; clearing paint keeps it', () => {
+  const PG = load();
+  const ref = { kind: 'full' };
+  const s = PG.State.withLayerFill(PG.State.empty(), ref, '#FF0000');
+  assert.equal(s.fill, ref);
+  assert.ok(PG.State.usedColors(s).includes('#ff0000'));
+  const g = PG.State.withLayerFill(s, ref, ['#00FF00', '#0000ff']);
+  assert.deepEqual(g.fillColors, ['#ff0000', '#00ff00', '#0000ff']);
+  assert.equal(PG.State.withPaint(s, null).fill, ref);
+});

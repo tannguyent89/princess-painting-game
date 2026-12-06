@@ -6,6 +6,7 @@
  * it changed, layered on the previous state ("patch"). Every KEYFRAME_EVERY strokes a
  * full copy is taken so a chain never gets long and old patches can be freed.
  *
+ * Every ref also carries W, H: the size of the whole layer it belongs to.
  * PaintRef = null                                   (empty canvas)
  *          | { kind: 'full', depth: 0, data }        (whole RGBA buffer)
  *          | { kind: 'patch', depth, base, x, y, w, h, data }
@@ -18,7 +19,7 @@
 
   /** @returns {object} a full keyframe owning `data` (W×H RGBA) */
   function full(W, H, data) {
-    return { kind: 'full', depth: 0, w: W, h: H, data };
+    return { kind: 'full', depth: 0, w: W, h: H, W, H, data };
   }
 
   /**
@@ -27,7 +28,7 @@
    * @param {Uint8ClampedArray} data RGBA of that area after the change
    */
   function patch(base, W, H, rect, data) {
-    return { kind: 'patch', depth: (base ? base.depth : 0) + 1, base, x: rect.x, y: rect.y, w: rect.w, h: rect.h, data };
+    return { kind: 'patch', depth: (base ? base.depth : 0) + 1, base, x: rect.x, y: rect.y, w: rect.w, h: rect.h, W, H, data };
   }
 
   /**

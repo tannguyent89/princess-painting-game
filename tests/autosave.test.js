@@ -27,7 +27,7 @@ async function setup(dbOpts) {
   const PG = loadPG(CORE, { Blob, setTimeout, clearTimeout });
   const db = await PG.DB.open(PG.DB.memoryBackend(dbOpts));
   const clock = fakeTimers();
-  const auto = new PG.Autosave(db, { delayMs: 1000, setTimer: clock.setTimer, clearTimer: clock.clearTimer, encodePaint: async () => null });
+  const auto = new PG.Autosave(db, { delayMs: 1000, setTimer: clock.setTimer, clearTimer: clock.clearTimer, encodeLayer: async () => null });
   return { PG, db, clock, auto };
 }
 const snapWith = (PG, fills) => ({ ...PG.State.empty(), fills });
@@ -96,7 +96,7 @@ test('paint is encoded once per paint state and encoding starts when scheduled',
   const db = await PG.DB.open(PG.DB.memoryBackend());
   const clock = fakeTimers();
   let encodes = 0;
-  const auto = new PG.Autosave(db, { setTimer: clock.setTimer, clearTimer: clock.clearTimer, encodePaint: async () => (encodes++, new Blob(['png'])) });
+  const auto = new PG.Autosave(db, { setTimer: clock.setTimer, clearTimer: clock.clearTimer, encodeLayer: async () => (encodes++, new Blob(['png'])) });
   const paint = { kind: 'full', depth: 0, data: [] };
   auto.schedule('luna', { ...PG.State.empty(), paint, fills: { 'luna-hair-back': '#111111' } });
   assert.equal(encodes, 1, 'encoding started before the timer fires');
@@ -112,7 +112,7 @@ test('a failed paint encode keeps the previous autosave instead of saving no bru
   const PG = loadPG(CORE, { Blob, setTimeout, clearTimeout, WeakMap });
   const db = await PG.DB.open(PG.DB.memoryBackend());
   await db.put('autosave', { id: 'luna', fills: { 'luna-hair-back': '#abcdef' }, background: 'white', paint: new Blob(['good']), strokeColors: [], savedAt: 'x' });
-  const auto = new PG.Autosave(db, { encodePaint: async () => null });
+  const auto = new PG.Autosave(db, { encodeLayer: async () => null });
   auto.schedule('luna', { ...PG.State.empty(), paint: { kind: 'full', depth: 0, data: [] }, fills: {} });
   await auto.flush();
   const rec = await db.get('autosave', 'luna');
@@ -124,7 +124,7 @@ test('writes for one character land in order', async () => {
   const db = await PG.DB.open(PG.DB.memoryBackend());
   let release;
   const slow = new Promise((r) => (release = r));
-  const auto = new PG.Autosave(db, { encodePaint: () => slow.then(() => new Blob(['old'])) });
+  const auto = new PG.Autosave(db, { encodeLayer: () => slow.then(() => new Blob(['old'])) });
   auto.schedule('luna', { ...PG.State.empty(), paint: { kind: 'full', depth: 0, data: [] }, fills: { 'luna-hair-back': '#000001' } });
   const first = auto.flush();
   auto.schedule('luna', { ...PG.State.empty(), fills: { 'luna-hair-back': '#000002' } });
@@ -151,4 +151,43 @@ test('old records without characterId still restore by id', async () => {
   const out = await auto.restoreAll(PG.Registry, async () => null);
   assert.equal(out.luna.characterId, 'luna');
   assert.equal(out.luna.snapshot.fills['luna-hair-back'], '#00ff00');
+});
+
+test('fill layer is saved and restored', async () => {
+  const PG = loadPG(CORE, { Blob, setTimeout, clearTimeout, WeakMap });
+  const db = await PG.DB.open(PG.DB.memoryBackend());
+  const encoded = [];
+  const auto = new PG.Autosave(db, { encodeLayer: async (ref) => (encoded.push(ref), new Blob([ref.tag])) });
+  const fill = { kind: 'full', depth: 0, W: 1350, H: 900, tag: 'fill' };
+  auto.schedule('page-p1', { ...PG.State.empty(), fill, fillColors: ['#ff0000'] });
+  await auto.flush();
+  const rec = await db.get('autosave', 'page-p1');
+  assert.equal(await rec.fill.text(), 'fill');
+  assert.equal(rec.paint, null);
+  assert.deepEqual(rec.fillColors, ['#ff0000']);
+  assert.deepEqual(encoded.map((r) => r.tag), ['fill']);
+  const lookup = { byId: (id) => (id === 'page-p1' ? { id, kind: 'page', w: 1350, h: 900 } : PG.Registry.byId(id)), regions: () => [] };
+  const calls = [];
+  const out = await auto.restoreAll(lookup, async (blob, w, h) => (calls.push([w, h]), { kind: 'full', W: w, H: h }));
+  assert.deepEqual(calls, [[1350, 900]]);
+  assert.equal(out['page-p1'].snapshot.fill.W, 1350);
+  assert.deepEqual(out['page-p1'].snapshot.fillColors, ['#ff0000']);
+});
+
+test('a fill that fails to encode never replaces a good save', async () => {
+  const PG = loadPG(CORE, { Blob, setTimeout, clearTimeout, WeakMap });
+  const db = await PG.DB.open(PG.DB.memoryBackend());
+  await db.put('autosave', { id: 'page-p1', fills: {}, background: 'white', paint: null, fill: new Blob(['good']), savedAt: 'x' });
+  const auto = new PG.Autosave(db, { encodeLayer: async () => null });
+  auto.schedule('page-p1', { ...PG.State.empty(), fill: { kind: 'full', depth: 0, W: 900, H: 1350 } });
+  await auto.flush();
+  assert.equal(await (await db.get('autosave', 'page-p1')).fill.text(), 'good');
+});
+
+test('characters restore with their own size', async () => {
+  const { PG, db, auto } = await setup();
+  await db.put('autosave', { id: 'luna', fills: {}, background: 'white', paint: new Blob(['p']), savedAt: 'x' });
+  const calls = [];
+  await auto.restoreAll(PG.Registry, async (b, w, h) => (calls.push([w, h]), { kind: 'full' }));
+  assert.deepEqual(calls, [[900, 1350]]);
 });

@@ -10,7 +10,7 @@
   'use strict';
   const PG = (root.PG = root.PG || {});
 
-  const STORES = ['art', 'autosave', 'progress'];
+  const STORES = ['art', 'autosave', 'progress', 'pages'];
 
   function named(name, message) {
     const e = new Error(message || name);
@@ -66,8 +66,8 @@
     };
   }
 
-  /** Real IndexedDB backend; creates the object stores (keyPath "id") on first open. */
-  function idbBackend(name = 'idol-hunters', version = 1) {
+  /** Real IndexedDB backend; creates any missing object store (keyPath "id") when opened at a newer version, keeping existing data. Version 2 added "pages". */
+  function idbBackend(name = 'idol-hunters', version = 2) {
     let db = null;
     const req = (r) => new Promise((res, rej) => {
       r.onsuccess = () => res(r.result);
@@ -111,6 +111,8 @@
       }),
       all: (store) => run(store, 'readonly', (os) => req(os.getAll())),
       clear: (store) => run(store, 'readwrite', (os) => req(os.clear()).then(() => undefined)),
+      /** Closes the connection (lets a newer version open). */
+      close: () => db && db.close(),
     };
   }
 
