@@ -87,7 +87,8 @@
     g.o = o;
     if (g.search && document.activeElement !== g.search) g.search.value = o.query || '';
 
-    const cats = [{ id: 'all', label: 'All', emoji: '✨' }].concat(PG.CATEGORIES);
+    // o.extraTabs: more chips after the categories (the picker's 📷 My Pictures)
+    const cats = [{ id: 'all', label: 'All', emoji: '✨' }].concat(PG.CATEGORIES, o.extraTabs || []);
     g.chips.replaceChildren(...cats.map((c) => h('button', {
       class: 'chip' + (c.id === o.category ? ' active' : ''),
       'data-category': c.id,
@@ -96,6 +97,11 @@
       onclick: () => g.o.onCategory(c.id),
     }, c.emoji + ' ' + c.label)));
 
+    // o.items: prebuilt cards shown instead of characters (o.empty when there are none)
+    if (o.items) {
+      g.cards.replaceChildren(...(o.items.length ? o.items : [o.empty || h('p', { class: 'empty' }, '—')]));
+      return;
+    }
     if (!o.characters.length) {
       g.cards.replaceChildren(h('p', { class: 'empty' }, 'No characters match “' + (o.query || '') + '”'));
       return;

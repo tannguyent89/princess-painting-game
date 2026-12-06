@@ -109,6 +109,7 @@
   /** The ✨ more sheet: themes, random colors, backgrounds, neon, any color, size slider. */
   function openMore() {
     PG.ColorScreen.openMore({
+      page: !!stage.page,
       size: app.size,
       neon: app.neon,
       color: app.color,
@@ -141,10 +142,37 @@
     });
   }
 
-  /** Character picker screen: tap a card to start coloring. */
+  let pickerUrls = [];
+  function freePickerUrls() {
+    pickerUrls.forEach((u) => URL.revokeObjectURL(u));
+    pickerUrls = [];
+  }
+
+  /** A My Pictures card for the picker's 📷 tab. */
+  function pageCard(p) {
+    const url = URL.createObjectURL(p.thumb);
+    pickerUrls.push(url);
+    return PG.Panels.h('button', {
+      class: 'char-card page-card' + (stage.def && stage.def.id === PG.PageStore.sessionId(p.id) ? ' active' : ''),
+      'data-page-id': p.id,
+      'aria-label': p.name,
+      onclick: () => {
+        PG.Sound.play('success');
+        PG.Screens.show('color', { pageId: p.id });
+      },
+    }, PG.Panels.h('span', { class: 'thumb' }, PG.Panels.h('img', { src: url, alt: '' })));
+  }
+
+  /** Character picker screen: tap a card to start coloring. The 📷 tab lists My Pictures. */
   function renderPicker() {
+    const category = app.pickerCategory || 'all';
+    const mine = category === 'mine';
+    freePickerUrls();
     PG.Panels.renderGallery($('#picker'), {
-      characters: PG.Registry.search('', app.pickerCategory || 'all'),
+      extraTabs: [{ id: 'mine', label: 'My Pictures', emoji: '📷' }],
+      items: mine ? app.pages.map(pageCard) : undefined,
+      empty: PG.Panels.h('div', { class: 'page-empty' }, PG.Panels.h('span', {}, '📷 ➜ ⚙️'), PG.Panels.h('small', {}, 'Ask a grown-up')),
+      characters: mine ? [] : PG.Registry.search('', category),
       activeId: app.characterId,
       search: false,
       query: '',
@@ -179,6 +207,8 @@
    * @param {string} [sessionId] 'art:<entryId>' to edit a saved picture's copy; defaults to the character's own picture
    */
   function select(id, sessionId = id) {
+    const pid = PG.PageStore.pageIdOf(id);
+    if (pid) return selectPage(pid, sessionId);
     const def = PG.Registry.byId(id);
     if (!def) return;
     if (app.challenge && (app.challenge.characterId !== id || sessionId !== id)) {
@@ -191,6 +221,76 @@
     $('#char-name').textContent = def.name;
     $('#char-role').textContent = def.role;
     renderStrip();
+  }
+
+  /** Loaded My Pictures defs (each holds a full-size line image), at most PAGE_DEFS_KEPT. */
+  const pageDefs = new Map();
+  const PAGE_DEFS_KEPT = 3;
+
+  /** @returns {Promise<object|null>} the stage def of a My Pictures page, or null if it's gone */
+  async function getPageDef(pageId) {
+    if (pageDefs.has(pageId)) {
+      const def = pageDefs.get(pageId);
+      pageDefs.delete(pageId);
+      pageDefs.set(pageId, def); // most recent last
+      return def;
+    }
+    const rec = await pageStore.get(pageId);
+    if (!rec) return null;
+    const bmp = await createImageBitmap(rec.ink);
+    const c = document.createElement('canvas');
+    c.width = rec.w;
+    c.height = rec.h;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(bmp, 0, 0, rec.w, rec.h);
+    if (bmp.close) bmp.close();
+    const ink = cx.getImageData(0, 0, rec.w, rec.h);
+    c.width = c.height = 0;
+    const def = { id: PG.PageStore.sessionId(pageId), kind: 'page', name: rec.name, w: rec.w, h: rec.h, ink };
+    pageDefs.set(pageId, def);
+    while (pageDefs.size > PAGE_DEFS_KEPT) pageDefs.delete(pageDefs.keys().next().value);
+    return def;
+  }
+
+  /**
+   * Shows a My Pictures page on the stage.
+   * @param {string} [sessionId] 'art:<entryId>' for a saved picture's copy; defaults to the page's own
+   * @returns {Promise<boolean>} false when the picture is gone (a character stays on screen)
+   */
+  async function selectPage(pageId, sessionId = PG.PageStore.sessionId(pageId)) {
+    let def = null;
+    try {
+      def = await getPageDef(pageId);
+    } catch (e) {
+      def = null;
+    }
+    if (!def) {
+      PG.Panels.toast(MISSING, 'error');
+      if (!stage.def) select(PG.Registry.all()[0].id);
+      return false;
+    }
+    if (app.challenge) {
+      endChallenge();
+      PG.Panels.toast('Challenge ended — you switched characters', 'info');
+    }
+    app.characterId = def.id;
+    stage.load(def, sessionId);
+    $('.copy-badge').hidden = !sessionId.startsWith('art:');
+    $('#char-name').textContent = def.name;
+    $('#char-role').textContent = '';
+    renderStrip();
+    return true;
+  }
+
+  /** ◀ ▶: through My Pictures while a picture is shown, through the characters otherwise. */
+  function step(dir) {
+    if (stage.page && app.pages.length) {
+      const pid = PG.PageStore.pageIdOf(stage.def.id);
+      const i = app.pages.findIndex((p) => p.id === pid);
+      const n = app.pages.length;
+      return selectPage(app.pages[(((i < 0 ? 0 : i + dir) % n) + n) % n].id);
+    }
+    return select(PG.Registry.neighbor(stage.page ? PG.Registry.all()[0].id : app.characterId, dir).id);
   }
 
   function randomCharacter() {
@@ -246,8 +346,8 @@
 
   /** "Start over" asks with pictures only: the character, then ✖ (keep) or ✔ (blank page). */
   function confirmReset() {
-    const def = PG.Registry.byId(app.characterId);
-    const body = PG.Panels.h('div', { class: 'confirm-pic' }, PG.Panels.thumb(def), PG.Panels.h('span', { class: 'confirm-arrow' }, '➜'), PG.Panels.h('span', { class: 'confirm-blank' }, '🧹'));
+    const def = stage.def;
+    const body = PG.Panels.h('div', { class: 'confirm-pic' }, def.kind === 'page' ? pagePreview(def) : PG.Panels.thumb(def), PG.Panels.h('span', { class: 'confirm-arrow' }, '➜'), PG.Panels.h('span', { class: 'confirm-blank' }, '🧹'));
     PG.Panels.modal({
       title: '🧹',
       body,
@@ -256,6 +356,21 @@
         { label: '✔', kind: 'yes', onClick: () => stage.resetCharacter() },
       ],
     });
+  }
+
+  /** A small canvas showing a page's lines (for picture-only dialogs). */
+  function pagePreview(def) {
+    const c = PG.Panels.h('canvas', { class: 'confirm-page', width: def.w, height: def.h });
+    const cx = c.getContext('2d');
+    cx.fillStyle = '#fff';
+    cx.fillRect(0, 0, def.w, def.h);
+    const ink = document.createElement('canvas');
+    ink.width = def.w;
+    ink.height = def.h;
+    ink.getContext('2d').putImageData(def.ink, 0, 0);
+    cx.drawImage(ink, 0, 0);
+    ink.width = ink.height = 0;
+    return c;
   }
 
   function showTab(name) {
@@ -321,7 +436,7 @@
   }
 
   const saveArtwork = once('save', async () => {
-    const def = PG.Registry.byId(app.characterId);
+    const def = stage.def;
     try {
       const res = await artStore.save(await PG.Exporter.entry(stage, def));
       if (res.ok && res.paintDropped) PG.Panels.toast(PG.ArtStore.MESSAGES.paintDropped, 'error');
@@ -335,7 +450,7 @@
   });
 
   const downloadArtwork = once('download', async () => {
-    const def = PG.Registry.byId(app.characterId);
+    const def = stage.def;
     try {
       const name = await PG.Exporter.download(stage, def);
       PG.Panels.toast('Downloaded ' + name, 'success');
@@ -348,27 +463,38 @@
   const MISSING = "This picture's character isn't here anymore";
 
   /** @returns {boolean} true when a picture has any colors or brush strokes */
-  const hasWork = (snap) => Object.keys(snap.fills).length > 0 || !!snap.paint;
+  const hasWork = (snap) => Object.keys(snap.fills).length > 0 || !!snap.paint || !!snap.fill;
+
+  /** @returns {boolean} whether the character or My Pictures page a saved picture was made from still exists */
+  function entryExists(entry) {
+    const pid = PG.PageStore.pageIdOf(entry.characterId);
+    return pid ? app.pages.some((p) => p.id === pid) : !!PG.Registry.byId(entry.characterId);
+  }
 
   /** Opens a saved picture as its own editing copy; the character's own picture is never touched. */
   async function openEntry(entry) {
-    if (!PG.Registry.byId(entry.characterId)) return PG.Panels.toast(MISSING, 'error');
+    if (!entryExists(entry)) return PG.Panels.toast(MISSING, 'error');
     await PG.Screens.show('color', { entry });
   }
 
   /** Shows the editing copy of a saved picture, creating it from the saved state the first time. */
   async function openCopy(entry) {
     const sid = 'art:' + entry.id;
-    select(entry.characterId, sid);
+    const pid = PG.PageStore.pageIdOf(entry.characterId);
+    if (pid) {
+      if (!(await selectPage(pid, sid))) return;
+    } else select(entry.characterId, sid);
     const history = stage.sessions.get(sid).history;
     const fresh = !history.canUndo() && !history.canRedo() && !hasWork(history.current());
     if (!fresh) return; // continue where she left off (this session or from autosave)
     const state = entry.state || {};
     const base = { ...PG.State.empty(), fills: { ...(state.fills || {}) }, background: state.background || 'white' };
-    if (state.paint) {
+    const { W, H } = stage;
+    for (const layer of ['paint', 'fill']) {
+      if (!state[layer]) continue;
       try {
-        const blob = state.paint instanceof Blob ? state.paint : await (await fetch(state.paint)).blob();
-        base.paint = await decodeLayer(blob);
+        const blob = state[layer] instanceof Blob ? state[layer] : await (await fetch(state[layer])).blob();
+        base[layer] = await decodeLayer(blob, W, H);
       } catch (err) {
         PG.Panels.toast("Oops! That picture couldn't be opened", 'error');
       }
@@ -378,7 +504,8 @@
 
   /** Downloads a saved artwork without touching the canvas the player is working on. */
   const downloadEntry = once('download-entry', async (entry) => {
-    const def = PG.Registry.byId(entry.characterId);
+    const pid = PG.PageStore.pageIdOf(entry.characterId);
+    const def = pid ? await getPageDef(pid).catch(() => null) : PG.Registry.byId(entry.characterId);
     if (!def) return PG.Panels.toast(MISSING, 'error');
     try {
       const name = await PG.Exporter.downloadState(def, entry.state);
@@ -642,6 +769,10 @@
       PG.Sound.play('click');
     },
     'install-help': () => PG.GrownUps.installGuide(),
+    'go-pages': () => {
+      PG.Screens.show('picker', { category: 'mine' });
+      PG.Sound.play('click');
+    },
     'go-myart': () => {
       PG.Screens.show('myart');
       PG.Sound.play('click');
@@ -662,8 +793,8 @@
     redo: () => stage.redo(),
     clear: () => stage.clearPaint(),
     'random-colors': () => stage.randomize(),
-    prev: () => select(PG.Registry.neighbor(app.characterId, -1).id),
-    next: () => select(PG.Registry.neighbor(app.characterId, 1).id),
+    prev: () => step(-1),
+    next: () => step(1),
     reset: () => confirmReset(),
     save: () => saveArtwork(),
     download: () => downloadArtwork(),
@@ -695,12 +826,20 @@
 
   function registerScreens() {
     PG.Screens.register('home', { el: $('#screen-home') });
-    PG.Screens.register('picker', { el: $('#screen-picker'), onShow: renderPicker });
+    PG.Screens.register('picker', {
+      el: $('#screen-picker'),
+      onShow: (params) => {
+        if (params && params.category) app.pickerCategory = params.category;
+        renderPicker();
+      },
+      onHide: freePickerUrls,
+    });
     PG.Screens.register('myart', { el: $('#screen-myart'), onShow: renderMyArt, onHide: freeArtUrls });
     PG.Screens.register('color', {
       el: $('#screen-color'),
       onShow: async (params) => {
         if (params && params.entry) await openCopy(params.entry);
+        else if (params && params.pageId) await selectPage(params.pageId);
         else if (params && params.characterId) select(params.characterId);
         else if (!stage.def) select(PG.Registry.all()[0].id);
         await maybeHint('tap-part');
@@ -777,6 +916,7 @@
         if (res.ok) {
           added = true;
           await refreshPages();
+          if (PG.Screens.current() === 'picker') renderPicker();
           PG.Panels.toast('📷 Picture added ✦', 'success');
           PG.Sound.play('success');
         } else if (res.error === 'full') managePages(true);
@@ -808,10 +948,17 @@
     return view;
   }
 
-  /** Deletes a picture and its autosaved coloring. */
+  /** Deletes a picture, its autosaved coloring and its in-memory work; its saved My Art stays. */
   async function deletePage(id) {
+    const sid = PG.PageStore.sessionId(id);
+    await autosave.cancel(sid); // a queued save must not write the picture's work back
+    lastSaved.delete(sid);
     await pageStore.remove(id);
+    pageDefs.delete(id);
+    stage.sessions.clear(sid);
+    if (stage.def && stage.def.id === sid) select(PG.Registry.all()[0].id);
     await refreshPages();
+    if (PG.Screens.current() === 'picker') renderPicker();
   }
 
   async function openGrownUps() {
@@ -851,7 +998,18 @@
 
   /** Brings back every character's last picture, then starts autosaving changes. */
   async function restoreWork() {
-    const restored = await autosave.restoreAll(PG.Registry, decodeLayer);
+    await refreshPages();
+    // My Pictures sessions are restored at their page's size; pages have no named regions
+    const lookup = {
+      byId: (id) => {
+        const pid = PG.PageStore.pageIdOf(id);
+        if (!pid) return PG.Registry.byId(id);
+        const p = app.pages.find((x) => x.id === pid);
+        return p && { id, kind: 'page', w: p.w, h: p.h };
+      },
+      regions: (def) => (def.kind === 'page' ? [] : PG.Registry.regions(def)),
+    };
+    const restored = await autosave.restoreAll(lookup, decodeLayer);
     for (const [sid, { snapshot }] of Object.entries(restored)) {
       if (stage.seed(sid, snapshot, { onlyIfUntouched: true })) lastSaved.set(sid, stage.sessions.get(sid).history.current());
     }
@@ -860,7 +1018,7 @@
 
   function init() {
     stage = new PG.Stage($('#stage'), { onChange, onAction });
-    window.PGApp = { stage, app, actions, select, renderPalette, renderPicker, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt, saveArtwork, checkInstallHint, openGrownUps, addPage, refreshPages, deletePage };
+    window.PGApp = { stage, app, actions, select, renderPalette, renderPicker, openHome, closeHome, setTool, artStore, openEntry, downloadEntry, startChallenge, backupArt, saveArtwork, checkInstallHint, openGrownUps, addPage, refreshPages, deletePage, selectPage };
     registerScreens();
     registerServiceWorker();
     window.PGApp.ready = openStorage();

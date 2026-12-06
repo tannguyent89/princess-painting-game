@@ -75,9 +75,10 @@
     picker.addEventListener('input', () => o.onColor(picker.value));
     const slider = h('input', { type: 'range', min: '1', max: '60', value: String(o.size), 'aria-label': 'Brush size' });
     slider.addEventListener('input', () => o.onSize(Number(slider.value)));
+    // themes and 🎲 color a character's named parts; a My Pictures page (o.page) has none
     const body = h('div', { class: 'more-sheet' },
-      h('div', { class: 'sheet-row' }, h('span', { class: 'sheet-icon' }, '🎨'), themes),
-      h('div', { class: 'sheet-row' }, h('button', { class: 'btn big-tap', 'data-action': 'random-colors', 'aria-label': 'Random colors', onclick: () => o.onRandom() }, '🎲')),
+      o.page ? null : h('div', { class: 'sheet-row' }, h('span', { class: 'sheet-icon' }, '🎨'), themes),
+      o.page ? null : h('div', { class: 'sheet-row' }, h('button', { class: 'btn big-tap', 'data-action': 'random-colors', 'aria-label': 'Random colors', onclick: () => o.onRandom() }, '🎲')),
       h('div', { class: 'sheet-row' }, h('span', { class: 'sheet-icon' }, '🌄'), bgs),
       h('div', { class: 'sheet-row' },
         h('label', { class: 'switch big-tap', 'aria-label': 'Neon colors' }, neon, h('span', { class: 'slider' }), h('span', {}, '💡 Neon')),

@@ -98,6 +98,17 @@
       return next;
     }
 
+    /**
+     * Forgets a pending save (e.g. its picture was deleted) and waits for any write in flight.
+     * @returns {Promise<void>}
+     */
+    cancel(sessionId) {
+      this.pending.delete(sessionId);
+      if (this.timers.has(sessionId)) this.clearTimer(this.timers.get(sessionId));
+      this.timers.delete(sessionId);
+      return Promise.resolve(this.chains.get(sessionId));
+    }
+
     /** Writes every pending save now (used when the app goes to the background). */
     async flush() {
       const ids = new Set([...this.pending.keys()]);

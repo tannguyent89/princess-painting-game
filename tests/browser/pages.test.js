@@ -303,7 +303,8 @@
       assert.ok(!d.querySelector('#screen-home [data-grownup="add-page"]'));
       const corner = await openGrownUps(w, d);
       const add = corner.querySelector('[data-grownup="add-page"]');
-      assert.ok(add && rectOk(add, 56, 56), 'big add button in the corner');
+      assert.ok(add, 'add button in the corner');
+      assert.ok(await waitFor(() => rectOk(add, 56, 56), 3000).catch(() => false), 'big add button (after the pop-in animation)');
       assert.ok(corner.querySelector('[data-grownup="pages"]'), 'manage pictures button');
       let clicked = false;
       d.getElementById('page-file').click = () => (clicked = true);
@@ -371,6 +372,180 @@
       assert.ok([...d.querySelectorAll('.toast')].some((t) => /couldn.t be opened/.test(t.textContent)));
       assert.equal((await w.PGApp.pageStore.list()).length, 0);
     } finally {
+      frame.remove();
+    }
+  });
+
+  // —— Task 5: coloring My Pictures in the app ——
+
+  /** Adds n real pictures (two-box drawings) to the store; returns their ids, newest first. */
+  async function seedRealPages(w, n, opts = {}) {
+    for (let i = 0; i < n; i++) {
+      const def = makePageDef(w, opts);
+      const c = w.document.createElement('canvas');
+      c.width = def.w;
+      c.height = def.h;
+      c.getContext('2d').putImageData(def.ink, 0, 0);
+      const ink = await new Promise((res) => c.toBlob(res, 'image/png'));
+      await w.PGApp.pageStore.add({ name: 'Picture ' + (i + 1), w: def.w, h: def.h, ink, thumb: ink });
+      await sleep(3);
+    }
+    return (await w.PGApp.refreshPages()).map((p) => p.id);
+  }
+
+  async function cleanPages(w) {
+    for (const p of await w.PGApp.pageStore.list()) await w.PGApp.pageStore.remove(p.id);
+    for (const a of await w.PGApp.artStore.list()) if (/^page-/.test(a.characterId)) await w.PGApp.artStore.remove(a.id);
+  }
+
+  async function pagesApp() {
+    const app = await openApp(1194, 834);
+    await cleanPages(app.w);
+    await app.w.PGApp.refreshPages();
+    return app;
+  }
+
+  async function openPage(w, id) {
+    await w.PG.Screens.show('color', { pageId: id });
+    w.PG.Hints.hide(w.document.getElementById('screen-color'));
+    w.PGApp.setTool('fill');
+    w.PGApp.stage.setColor('#ff0000');
+  }
+
+  test('Home shows the My Pictures tile and it opens the 📷 tab', async () => {
+    const { w, d, frame } = await pagesApp();
+    try {
+      const tiles = [...d.querySelectorAll('#screen-home .tile')].map((t) => t.dataset.action);
+      assert.deepEqual(tiles, ['go-color', 'challenge', 'go-myart', 'go-pages']);
+      d.querySelector('[data-action="go-pages"]').click();
+      await waitFor(() => w.PG.Screens.current() === 'picker');
+      const chip = await waitFor(() => d.querySelector('#picker .chip[data-category="mine"]'));
+      assert.ok(chip.classList.contains('active'), 'the 📷 tab is open');
+    } finally {
+      frame.remove();
+    }
+  });
+
+  test('the 📷 tab shows a wordless empty card when there are no pictures', async () => {
+    const { w, d, frame } = await pagesApp();
+    try {
+      await w.PG.Screens.show('picker', { category: 'mine' });
+      const empty = await waitFor(() => d.querySelector('#picker .page-empty'));
+      assert.ok(/📷/.test(empty.textContent));
+      assert.equal(d.querySelectorAll('#picker .char-card').length, 0, 'no characters on this tab');
+      d.querySelector('#picker .chip[data-category="all"]').click();
+      await waitFor(() => d.querySelectorAll('#picker .char-card').length === 10);
+    } finally {
+      frame.remove();
+    }
+  });
+
+  test('tapping a picture card colors it, and ◀ ▶ move between pictures', async () => {
+    const { w, d, frame } = await pagesApp();
+    try {
+      const ids = await seedRealPages(w, 2);
+      await w.PG.Screens.show('picker', { category: 'mine' });
+      const card = await waitFor(() => d.querySelector('#picker [data-page-id="' + ids[0] + '"]'));
+      assert.ok(card.querySelector('img'), 'shows the picture');
+      card.click();
+      await waitFor(() => w.PG.Screens.current() === 'color' && w.PGApp.stage.def && w.PGApp.stage.def.kind === 'page');
+      const stage = w.PGApp.stage;
+      assert.equal(stage.sessionId, 'page-' + ids[0]);
+      assert.equal(d.getElementById('char-name').textContent, 'Picture 2');
+      d.querySelector('[data-action="next"]').click();
+      await waitFor(() => stage.sessionId === 'page-' + ids[1]);
+      d.querySelector('[data-action="prev"]').click();
+      await waitFor(() => stage.sessionId === 'page-' + ids[0]);
+    } finally {
+      await cleanPages(w);
+      frame.remove();
+    }
+  });
+
+  test('picture coloring survives a reload', async () => {
+    let app = await pagesApp();
+    let id;
+    try {
+      [id] = await seedRealPages(app.w, 1);
+      await openPage(app.w, id);
+      await tapPage(app.w, app.w.PGApp.stage, 250, 675);
+      await app.w.PGApp.autosave.flush();
+      app.frame.remove();
+      app = await openApp(1194, 834);
+      await openPage(app.w, id);
+      const stage = app.w.PGApp.stage;
+      assert.equal(stage.layers().fillCanvas.getContext('2d').getImageData(250, 675, 1, 1).data[3], 255, 'fill came back');
+      assert.equal(stage._info().completion, 50);
+    } finally {
+      await cleanPages(app.w);
+      app.frame.remove();
+    }
+  });
+
+  test('a saved picture opens as its own copy', async () => {
+    const { w, d, frame } = await pagesApp();
+    try {
+      const [id] = await seedRealPages(w, 1);
+      await openPage(w, id);
+      const stage = w.PGApp.stage;
+      await tapPage(w, stage, 250, 675);
+      await w.PGApp.saveArtwork();
+      const entry = (await w.PGApp.artStore.list())[0];
+      assert.equal(entry.characterId, 'page-' + id);
+      await tapPage(w, stage, 650, 675);
+      await w.PGApp.openEntry(entry);
+      await waitFor(() => stage.sessionId === 'art:' + entry.id);
+      await sleep(100);
+      assert.equal(d.querySelector('.copy-badge').hidden, false);
+      const fill = () => stage.layers().fillCanvas.getContext('2d');
+      assert.equal(fill().getImageData(250, 675, 1, 1).data[3], 255, 'saved colors');
+      assert.equal(fill().getImageData(650, 675, 1, 1).data[3], 0, 'later colors are not in the copy');
+      assert.ok(stage.sessions.get('page-' + id).history.current().fill, 'the picture itself keeps its work');
+      await w.PGApp.openEntry(entry);
+      assert.equal(stage.sessions.get('art:' + entry.id).history.canUndo(), false, 'reopening continues the same copy');
+    } finally {
+      await cleanPages(w);
+      frame.remove();
+    }
+  });
+
+  test('deleting a picture removes its autosave and its copies open safely', async () => {
+    const { w, d, frame, errors } = await pagesApp();
+    try {
+      const [id] = await seedRealPages(w, 1);
+      await openPage(w, id);
+      await tapPage(w, w.PGApp.stage, 250, 675);
+      await w.PGApp.saveArtwork();
+      await w.PGApp.autosave.flush();
+      const entry = (await w.PGApp.artStore.list())[0];
+      assert.ok(await w.PGApp.db.get('autosave', 'page-' + id));
+      await w.PGApp.deletePage(id);
+      await w.PGApp.autosave.flush();
+      assert.equal(await w.PGApp.db.get('autosave', 'page-' + id), undefined, 'autosave gone');
+      assert.ok(w.PGApp.stage.def.kind !== 'page', 'the stage moved to a character');
+      await w.PGApp.openEntry(entry);
+      await sleep(50);
+      assert.ok([...d.querySelectorAll('.toast')].some((t) => /isn.t here anymore/.test(t.textContent)), 'friendly message');
+      assert.deepEqual(errors, []);
+      assert.ok((await w.PGApp.artStore.list()).some((a) => a.id === entry.id), 'My Art keeps the saved art');
+    } finally {
+      await cleanPages(w);
+      frame.remove();
+    }
+  });
+
+  test('the ✨ sheet has no themes or 🎲 on a picture', async () => {
+    const { w, d, frame } = await pagesApp();
+    try {
+      const [id] = await seedRealPages(w, 1);
+      await openPage(w, id);
+      w.PGApp.actions.more();
+      const sheet = await waitFor(() => d.querySelector('.more-sheet'));
+      assert.ok(!sheet.querySelector('.theme-chips'), 'no themes');
+      assert.ok(!sheet.querySelector('[data-action="random-colors"]'), 'no 🎲');
+      assert.ok(sheet.querySelector('.bg-chips'), 'backgrounds still there');
+    } finally {
+      await cleanPages(w);
       frame.remove();
     }
   });

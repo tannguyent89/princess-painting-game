@@ -19,7 +19,7 @@
   test('Home shows exactly the working modes', async () => {
     const { d } = await openApp(1180, 820);
     const tiles = [...d.querySelectorAll('#screen-home .tile[data-action]')];
-    assert.deepEqual(tiles.map((t) => t.dataset.action), ['go-color', 'challenge', 'go-myart']);
+    assert.deepEqual(tiles.map((t) => t.dataset.action), ['go-color', 'challenge', 'go-myart', 'go-pages']);
     for (const t of tiles) assert.ok(rectOk(t, 120, 120), t.dataset.action + ' tile is big');
   });
 
@@ -69,7 +69,7 @@
     const cards = d.querySelectorAll('#screen-picker .char-card');
     assert.equal(cards.length, 10);
     for (const c of cards) assert.ok(c.getBoundingClientRect().width >= 160, 'card ≥160 wide');
-    assert.equal(d.querySelectorAll('#screen-picker .chip').length, 5);
+    assert.equal(d.querySelectorAll('#screen-picker .chip').length, 6, 'All, four categories, 📷 My Pictures');
     assert.equal(d.querySelectorAll('#screen-picker input[type="search"]').length, 0, 'no search box');
     d.querySelector('#screen-picker .chip[data-category="cute"]').click();
     assert.equal(d.querySelectorAll('#screen-picker .char-card').length, 2);

@@ -191,3 +191,14 @@ test('characters restore with their own size', async () => {
   await auto.restoreAll(PG.Registry, async (b, w, h) => (calls.push([w, h]), { kind: 'full' }));
   assert.deepEqual(calls, [[900, 1350]]);
 });
+
+test('cancel drops a pending save so a deleted picture is not written back', async () => {
+  const { PG, db, clock, auto } = await setup();
+  auto.schedule('page-p1', snapWith(PG, {}));
+  auto.schedule('luna', snapWith(PG, { 'luna-hair-back': '#111111' }));
+  await auto.cancel('page-p1');
+  await clock.advance(2000);
+  await auto.flush();
+  assert.equal(await db.get('autosave', 'page-p1'), undefined);
+  assert.ok(await db.get('autosave', 'luna'), 'other saves still happen');
+});
